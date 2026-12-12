@@ -38,8 +38,9 @@ npm run spike:check      # validate the spike fixtures, no API calls
 npm test                 # unit tests
 ```
 
-To run the spike against a model, give it a key. It works with **Gemini**
-(free tier is enough) or **Claude**:
+To run the spike against a model, pick a provider. It works with **Ollama**
+(a model on your own machine, free, no limits), **Gemini** (free tier is
+enough) or **Claude**:
 
 ```bash
 export GEMINI_API_KEY=...        # free key from https://aistudio.google.com/apikey
@@ -51,18 +52,49 @@ npm run spike -- --case b01      # one case
 ```
 
 Gemini is used whenever `GEMINI_API_KEY` is set; otherwise Claude. Override
-with `--provider gemini|anthropic` (or `BELIEF_DIFF_PROVIDER`), and the model
+with `--provider ollama|gemini|anthropic` (or `BELIEF_DIFF_PROVIDER`), and the model
 with `--model` (or `BELIEF_DIFF_MODEL`). On Gemini the spike paces itself to
 8 requests a minute to stay inside free-tier limits (`--rpm` to change it), so
-a full run of 30 calls takes about 4 minutes.
+a full run of 30 calls takes about 4 minutes. Free Gemini keys also have a
+daily cap of about 20 requests per model; the spike stops as soon as it hits
+one rather than retrying.
+
+### Running locally with Ollama (free)
+
+1. Install Ollama from [ollama.com/download](https://ollama.com/download)
+   (macOS, Windows, Linux) and make sure it is running (the desktop app, or
+   `ollama serve`).
+2. Pull a model that fits your machine. The model has to fit in free memory
+   (GPU memory if you have a GPU, otherwise RAM) with a few GB to spare:
+
+   | Free memory | Model | Download |
+   |---|---|---|
+   | 8 GB | `ollama pull qwen2.5-coder:7b` (default) | 4.7 GB |
+   | 16 GB | `ollama pull qwen2.5-coder:14b` | 9 GB |
+   | 24 GB+ | `ollama pull qwen3-coder:30b` | 19 GB |
+
+3. Run the spike:
+
+   ```bash
+   npm run spike -- --provider ollama                           # default model
+   npm run spike -- --provider ollama --model qwen2.5-coder:14b # a bigger one
+   ```
+
+Ollama runs at `http://127.0.0.1:11434` by default (`OLLAMA_HOST` to change
+it). The context window is raised to 16k tokens so the judge sees the whole
+before and after code (`OLLAMA_NUM_CTX` to change it). A small local model
+is weaker than Gemini or Claude, so expect a lower score; the spike tells
+you exactly which cases it got wrong. Without a GPU, a full run can take
+10 to 30 minutes.
 
 | Provider | Judge and extractor | Triage (planned) |
 |---|---|---|
+| Ollama | `qwen2.5-coder:7b` | `qwen2.5-coder:7b` |
 | Gemini | `gemini-3.8-flash` | `gemini-3.8-flash` |
 | Claude | `claude-opus-5-5` | `claude-haiku-5-5` |
 
 It prints each verdict, the score against the gate and writes a full report to
-`spike/results/<timestamp>/report.md`. On Claude a full run costs well under a dollar; on a Gemini free-tier key it costs nothing.
+`spike/results/<timestamp>/report.md`. On Claude a full run costs well under a dollar; on Ollama or a Gemini free-tier key it costs nothing.
 
 ## The gate 1 spike
 
@@ -104,7 +136,7 @@ it doesn't invent beliefs.
    an agent or close the card.
 3. **Check** (on `Stop` and `SessionStart`), cheapest first:
    triage (anchor overlap, then a fast model) → static checks (tree-sitter,
-   imports, schema) → LLM judge (Gemini or Claude) with structured verdicts → probe tests
+   imports, schema) → LLM judge (Ollama, Gemini or Claude) with structured verdicts → probe tests
    that must **pass on the checkpoint** before a failure after counts as proof.
 4. **Act.** Accept, Fix (hands the agent a repair prompt) or Pin (commits the
    probe as a real test).
@@ -112,7 +144,7 @@ it doesn't invent beliefs.
 ## Repository layout
 
 ```
-packages/core     belief schema, judge, extractor, scoring, model providers (Gemini, Claude)
+packages/core     belief schema, judge, extractor, scoring, model providers (Ollama, Gemini, Claude)
 spike/            gate 1 spike: toy repo, 20 belief/diff pairs, 10 prompts, runner
 ```
 
@@ -122,11 +154,13 @@ GenHacks asks for every library, API and AI tool to be credited. This list is
 kept up to date as the project grows.
 
 **AI models and tools**
-- [Gemini API](https://ai.google.dev/) (Google): Gemini 3.8 Flash for the judge and extractor on the free tier
+- [Ollama](https://ollama.com/): runs a local model for free; default [Qwen2.5-Coder](https://ollama.com/library/qwen2.5-coder) 7B (Alibaba Qwen team)
+- [Gemini API](https://ai.google.dev/) (Google): Gemini 3.8 Flash and Gemini 4 Hydrogen for the judge and extractor on the free tier
 - [Claude API](https://platform.claude.com/) (Anthropic): Claude Opus 5.5 (`claude-opus-5-5`) as the alternative judge and extractor; Claude Haiku 5.5 (`claude-haiku-5-5`) planned for triage
 - [Claude Code](https://claude.com/claude-code) (Anthropic): Belief Diff integrates with its hooks, and it was used as a coding assistant to build this project
 
 **Libraries**
+- [ollama-js](https://github.com/ollama/ollama-js): Ollama client
 - [@google/genai](https://github.com/googleapis/js-genai): Gemini API client
 - [@anthropic-ai/sdk](https://github.com/anthropics/anthropic-sdk-typescript): Claude API client
 - [Zod](https://zod.dev/): schemas for beliefs and structured model output

@@ -18,7 +18,7 @@ export interface StructuredRequest<T> {
 }
 
 export interface Provider {
-  name: "anthropic" | "gemini";
+  name: "anthropic" | "gemini" | "ollama";
   modelFor(role: Role): string;
   generate<T>(req: StructuredRequest<T>): Promise<T>;
 }

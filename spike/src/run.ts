@@ -7,7 +7,7 @@
  *   npm run spike -- --case b01    only cases whose id contains "b01"
  *
  * Model provider: Gemini when GEMINI_API_KEY is set, Claude otherwise.
- * Force one with --provider gemini|anthropic, pick a model with --model.
+ * Force one with --provider gemini|ollama|anthropic, pick a model with --model.
  *
  * Gate: at least 16 of 20 verdicts right (alarm vs no alarm).
  */
@@ -47,7 +47,7 @@ const { values: args } = parseArgs({
 
 function makeProvider() {
   return createProvider({
-    provider: args.provider as "gemini" | "anthropic" | undefined,
+    provider: args.provider as "gemini" | "ollama" | "anthropic" | undefined,
     model: args.model,
     rpm: args.rpm ? Number(args.rpm) : undefined,
   });

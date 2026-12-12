@@ -7,3 +7,4 @@ export * from "./provider.js";
 export * from "./providers/types.js";
 export { ANTHROPIC_MODELS } from "./providers/anthropic.js";
 export { GEMINI_MODELS } from "./providers/gemini.js";
+export { OLLAMA_MODELS } from "./providers/ollama.js";
