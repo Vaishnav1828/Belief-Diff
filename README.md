@@ -1,0 +1,124 @@
+# Belief Diff
+
+> `git diff` shows what changed in your code. Belief Diff shows what changed in what you know.
+
+You hand a codebase to AI coding agents and walk away. When you come back you
+don't get a 2,000-line diff to skim. You get one card: **"3 of your 27 beliefs
+about this codebase broke"**, each with the lines that broke it and, where
+possible, a test that passed before the agent's change and fails after it.
+
+A **belief** is one short, checkable claim about this repo that you hold and
+rely on: "students can only see their own orders", "password reset links
+expire after 15 minutes", "users.email is unique". Belief Diff captures them
+from what you already do (prompts you give agents, `bd pin`, `// belief:`
+comments), checks them after every agent run, and lets you **accept**, **fix**
+or **pin** each one that broke.
+
+Built for [GenHacks](https://genhacks-open.devpost.com/), track: AI, Agentic
+Systems & Dev Tools. Work on this project started on 12 Dec 2026.
+
+## Status
+
+| Stage | State |
+|---|---|
+| Gate 1 spike: can the judge tell a broken belief from a harmless change? | Built, needs a run with API credentials |
+| Capture: Claude Code hooks, extractor, SQLite store, `bd pin` | Not started |
+| Verification ladder: triage, static checks, judge, probe tests | Judge done (in `packages/core`) |
+| Dashboard card, Fix and Pin actions | Not started |
+| Canteen demo app | Toy version in `spike/toy-repo` |
+| Benchmark: 30 seeded agent changes | Not started |
+
+## Quick start
+
+Needs Node 22.
+
+```bash
+npm install
+npm run spike:check      # validate the spike fixtures, no API calls
+npm test                 # unit tests
+```
+
+To run the spike against the model, sign in first (`ant auth login`, or set
+`ANTHROPIC_API_KEY`), then:
+
+```bash
+npm run spike                    # judge 20 pairs + extract beliefs from 10 prompts
+npm run spike -- --only judge    # judge only
+npm run spike -- --case b01      # one case
+```
+
+It prints each verdict, the score against the gate and writes a full report to
+`spike/results/<timestamp>/report.md`. Cost is well under a dollar per full run.
+
+## The gate 1 spike
+
+`spike/toy-repo` is a small campus canteen app (Express + SQLite): students
+log in, order food and see their orders; admins manage the menu and refunds.
+
+Ten beliefs are pinned on it. For each belief there are two agent changes:
+one that **breaks** it and one that **looks similar but keeps it**. The
+harmless twin is the hard part: it touches the same lines, so a judge that
+just pattern-matches on "the diff touched auth" raises a false alarm.
+
+| Belief | Breaking change | Harmless twin |
+|---|---|---|
+| Students can only see their own orders | response cache keyed by URL only | cache keyed by student id |
+| Only admins can reach /admin routes | new `/admin/orders.csv` route mounted outside the admin router | new route inside the admin router |
+| Password reset links expire after 15 minutes | config refactor multiplies minutes by `60 * 60 * 1000` | same refactor, right units |
+| Rate limiting lives in middleware/rateLimit.ts | limiter inlined into app.ts, file deleted | limiter gains a skip option |
+| getUser() never returns null or undefined | cache stores the missing user before the throw | cache stores only found users |
+| We call external APIs with fetch, never axios | new SMS service imports axios | retry wrapper built on fetch |
+| users.email is unique | SQLite table rebuild drops `UNIQUE` | `ALTER TABLE ADD COLUMN` |
+| Order totals are integer paise, never floats | `subtotal * 0.9` | integer math plus `Math.round` |
+| A student can only cancel their own placed order | rewrite checks status but not owner | rewrite keeps both checks |
+| We never log passwords or reset tokens | error logger prints the request body | logger redacts secret fields |
+
+**Gate:** at least 16 of 20 verdicts right, counting a verdict as right when
+it raises an alarm (broken or weakened) exactly when it should. If it fails,
+narrow to access and behaviour beliefs and lean on probe tests.
+
+The spike also runs the belief **extractor** on 10 sample prompts, two of
+which hold no belief at all ("clean up the codebase", "fix the typo"), to check
+it doesn't invent beliefs.
+
+## How it works
+
+1. **Capture.** Claude Code hooks (`UserPromptSubmit`) send each prompt to the
+   extractor, which keeps only claims that are specific, checkable and held by
+   the developer. `bd pin "..."` adds one by hand.
+2. **Checkpoint.** "What you know" is tied to a commit, saved when you prompt
+   an agent or close the card.
+3. **Check** (on `Stop` and `SessionStart`), cheapest first:
+   triage (anchor overlap, then Haiku 5.5) → static checks (tree-sitter,
+   imports, schema) → Opus 5.5 judge with structured verdicts → probe tests
+   that must **pass on the checkpoint** before a failure after counts as proof.
+4. **Act.** Accept, Fix (hands the agent a repair prompt) or Pin (commits the
+   probe as a real test).
+
+## Repository layout
+
+```
+packages/core     belief schema, judge, extractor, scoring
+spike/            gate 1 spike: toy repo, 20 belief/diff pairs, 10 prompts, runner
+```
+
+## Built with
+
+GenHacks asks for every library, API and AI tool to be credited. This list is
+kept up to date as the project grows.
+
+**AI models and tools**
+- [Claude API](https://platform.claude.com/) (Anthropic): Claude Opus 5.5 (`claude-opus-5-5`) for the judge and extractor; Claude Haiku 5.5 (`claude-haiku-5-5`) planned for triage
+- [Claude Code](https://claude.com/claude-code) (Anthropic): Belief Diff integrates with its hooks, and it was used as a coding assistant to build this project
+
+**Libraries**
+- [@anthropic-ai/sdk](https://github.com/anthropics/anthropic-sdk-typescript): Claude API client
+- [Zod](https://zod.dev/): schemas for beliefs and structured model output
+- [jsdiff](https://github.com/kpdecker/jsdiff): unified diffs for the judge
+- [TypeScript](https://www.typescriptlang.org/), [Node.js](https://nodejs.org/) 22
+- [tsx](https://github.com/privatenumber/tsx): runs the spike
+- [Vitest](https://vitest.dev/): tests
+- [GitHub Actions](https://github.com/features/actions): CI
+
+**Planned** (added to the list above when they land): web-tree-sitter,
+simple-git, better-sqlite3, Express, React, Vite.
