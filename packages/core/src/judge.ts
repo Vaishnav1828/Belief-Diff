@@ -1,8 +1,8 @@
 import { z } from "zod";
-import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { BeliefStatus, type BeliefKind } from "./belief.js";
 import { numbered, unifiedDiff, type FileChange } from "./diff.js";
-import { FALLBACK_BETA, MODELS, RefusalError, getClient } from "./llm.js";
+import { getProvider } from "./provider.js";
+import type { Effort, Provider } from "./providers/types.js";
 
 export const Evidence = z.object({
   file: z.string(),
@@ -82,29 +82,18 @@ export function renderJudgePrompt(input: JudgeInput): string {
 }
 
 export interface JudgeOptions {
+  provider?: Provider;
   model?: string;
-  effort?: "low" | "medium" | "high" | "xhigh" | "max";
+  effort?: Effort;
 }
 
 export async function judgeBelief(input: JudgeInput, opts: JudgeOptions = {}): Promise<Verdict> {
-  const response = await getClient().beta.messages.parse({
-    model: opts.model ?? MODELS.judge,
-    max_tokens: 16000,
-    betas: [FALLBACK_BETA],
-    fallbacks: "default",
-    thinking: { type: "adaptive" },
-    output_config: {
-      effort: opts.effort ?? "high",
-      format: betaZodOutputFormat(Verdict),
-    },
+  return (opts.provider ?? getProvider()).generate({
+    role: "judge",
     system: SYSTEM,
-    messages: [{ role: "user", content: renderJudgePrompt(input) }],
+    user: renderJudgePrompt(input),
+    schema: Verdict,
+    effort: opts.effort ?? "high",
+    model: opts.model,
   });
-  if (response.stop_reason === "refusal") {
-    throw new RefusalError(response.stop_details?.category);
-  }
-  if (!response.parsed_output) {
-    throw new Error(`Judge returned no parsable verdict (stop_reason: ${response.stop_reason})`);
-  }
-  return response.parsed_output;
 }

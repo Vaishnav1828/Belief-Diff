@@ -21,7 +21,7 @@ Systems & Dev Tools. Work on this project started on 12 Dec 2026.
 
 | Stage | State |
 |---|---|
-| Gate 1 spike: can the judge tell a broken belief from a harmless change? | Built, needs a run with API credentials |
+| Gate 1 spike: can the judge tell a broken belief from a harmless change? | Built, needs a run with a Gemini or Claude key |
 | Capture: Claude Code hooks, extractor, SQLite store, `bd pin` | Not started |
 | Verification ladder: triage, static checks, judge, probe tests | Judge done (in `packages/core`) |
 | Dashboard card, Fix and Pin actions | Not started |
@@ -38,17 +38,31 @@ npm run spike:check      # validate the spike fixtures, no API calls
 npm test                 # unit tests
 ```
 
-To run the spike against the model, sign in first (`ant auth login`, or set
-`ANTHROPIC_API_KEY`), then:
+To run the spike against a model, give it a key. It works with **Gemini**
+(free tier is enough) or **Claude**:
 
 ```bash
+export GEMINI_API_KEY=...        # free key from https://aistudio.google.com/apikey
+# or: ant auth login             # Claude API (or export ANTHROPIC_API_KEY=...)
+
 npm run spike                    # judge 20 pairs + extract beliefs from 10 prompts
 npm run spike -- --only judge    # judge only
 npm run spike -- --case b01      # one case
 ```
 
+Gemini is used whenever `GEMINI_API_KEY` is set; otherwise Claude. Override
+with `--provider gemini|anthropic` (or `BELIEF_DIFF_PROVIDER`), and the model
+with `--model` (or `BELIEF_DIFF_MODEL`). On Gemini the spike paces itself to
+8 requests a minute to stay inside free-tier limits (`--rpm` to change it), so
+a full run of 30 calls takes about 4 minutes.
+
+| Provider | Judge and extractor | Triage (planned) |
+|---|---|---|
+| Gemini | `gemini-3.8-flash` | `gemini-3.8-flash` |
+| Claude | `claude-opus-5-5` | `claude-haiku-5-5` |
+
 It prints each verdict, the score against the gate and writes a full report to
-`spike/results/<timestamp>/report.md`. Cost is well under a dollar per full run.
+`spike/results/<timestamp>/report.md`. On Claude a full run costs well under a dollar; on a Gemini free-tier key it costs nothing.
 
 ## The gate 1 spike
 
@@ -89,8 +103,8 @@ it doesn't invent beliefs.
 2. **Checkpoint.** "What you know" is tied to a commit, saved when you prompt
    an agent or close the card.
 3. **Check** (on `Stop` and `SessionStart`), cheapest first:
-   triage (anchor overlap, then Haiku 5.5) → static checks (tree-sitter,
-   imports, schema) → Opus 5.5 judge with structured verdicts → probe tests
+   triage (anchor overlap, then a fast model) → static checks (tree-sitter,
+   imports, schema) → LLM judge (Gemini or Claude) with structured verdicts → probe tests
    that must **pass on the checkpoint** before a failure after counts as proof.
 4. **Act.** Accept, Fix (hands the agent a repair prompt) or Pin (commits the
    probe as a real test).
@@ -98,7 +112,7 @@ it doesn't invent beliefs.
 ## Repository layout
 
 ```
-packages/core     belief schema, judge, extractor, scoring
+packages/core     belief schema, judge, extractor, scoring, model providers (Gemini, Claude)
 spike/            gate 1 spike: toy repo, 20 belief/diff pairs, 10 prompts, runner
 ```
 
@@ -108,10 +122,12 @@ GenHacks asks for every library, API and AI tool to be credited. This list is
 kept up to date as the project grows.
 
 **AI models and tools**
-- [Claude API](https://platform.claude.com/) (Anthropic): Claude Opus 5.5 (`claude-opus-5-5`) for the judge and extractor; Claude Haiku 5.5 (`claude-haiku-5-5`) planned for triage
+- [Gemini API](https://ai.google.dev/) (Google): Gemini 3.8 Flash for the judge and extractor on the free tier
+- [Claude API](https://platform.claude.com/) (Anthropic): Claude Opus 5.5 (`claude-opus-5-5`) as the alternative judge and extractor; Claude Haiku 5.5 (`claude-haiku-5-5`) planned for triage
 - [Claude Code](https://claude.com/claude-code) (Anthropic): Belief Diff integrates with its hooks, and it was used as a coding assistant to build this project
 
 **Libraries**
+- [@google/genai](https://github.com/googleapis/js-genai): Gemini API client
 - [@anthropic-ai/sdk](https://github.com/anthropics/anthropic-sdk-typescript): Claude API client
 - [Zod](https://zod.dev/): schemas for beliefs and structured model output
 - [jsdiff](https://github.com/kpdecker/jsdiff): unified diffs for the judge

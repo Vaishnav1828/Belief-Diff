@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { BeliefKind } from "./belief.js";
-import { FALLBACK_BETA, MODELS, RefusalError, getClient } from "./llm.js";
+import { getProvider } from "./provider.js";
+import type { Provider } from "./providers/types.js";
 
 export const ExtractedBelief = z.object({
   text: z.string(),
@@ -36,22 +36,16 @@ Return zero to three beliefs. Most prompts hold zero or one. Write each as a pre
 
 Kinds: access (who can see or do what), behaviour (what the code does, values, timings), location (where something lives), contract (what a function guarantees), dependency (which library or API is used), data (schema rules such as uniqueness).`;
 
-export async function extractBeliefs(prompt: string, opts: { model?: string } = {}): Promise<Extraction> {
-  const response = await getClient().beta.messages.parse({
-    model: opts.model ?? MODELS.extractor,
-    max_tokens: 16000,
-    betas: [FALLBACK_BETA],
-    fallbacks: "default",
-    thinking: { type: "adaptive" },
-    output_config: { effort: "medium", format: betaZodOutputFormat(Extraction) },
+export async function extractBeliefs(
+  prompt: string,
+  opts: { provider?: Provider; model?: string } = {},
+): Promise<Extraction> {
+  return (opts.provider ?? getProvider()).generate({
+    role: "extractor",
     system: SYSTEM,
-    messages: [{ role: "user", content: `<developer_prompt>\n${prompt}\n</developer_prompt>` }],
+    user: `<developer_prompt>\n${prompt}\n</developer_prompt>`,
+    schema: Extraction,
+    effort: "medium",
+    model: opts.model,
   });
-  if (response.stop_reason === "refusal") {
-    throw new RefusalError(response.stop_details?.category);
-  }
-  if (!response.parsed_output) {
-    throw new Error(`Extractor returned no parsable output (stop_reason: ${response.stop_reason})`);
-  }
-  return response.parsed_output;
 }

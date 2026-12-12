@@ -6,6 +6,9 @@
  *   npm run spike -- --only judge  just the judge (or --only extract)
  *   npm run spike -- --case b01    only cases whose id contains "b01"
  *
+ * Model provider: Gemini when GEMINI_API_KEY is set, Claude otherwise.
+ * Force one with --provider gemini|anthropic, pick a model with --model.
+ *
  * Gate: at least 16 of 20 verdicts right (alarm vs no alarm).
  */
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -13,11 +16,12 @@ import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import {
-  MODELS,
+  createProvider,
   extractBeliefs,
   judgeBelief,
   scoreVerdicts,
   type Extraction,
+  type Provider,
   type ScoredCase,
   type Verdict,
 } from "@belief-diff/core";
@@ -32,11 +36,21 @@ const { values: args } = parseArgs({
     "dry-run": { type: "boolean", default: false },
     only: { type: "string" },
     case: { type: "string" },
+    provider: { type: "string" },
     model: { type: "string" },
+    rpm: { type: "string" },
     effort: { type: "string", default: "high" },
     concurrency: { type: "string", default: "4" },
   },
 });
+
+function makeProvider() {
+  return createProvider({
+    provider: args.provider as "gemini" | "anthropic" | undefined,
+    model: args.model,
+    rpm: args.rpm ? Number(args.rpm) : undefined,
+  });
+}
 
 const allCases: SpikeCase[] = [...brokenCases, ...holdsCases];
 const cases = args.case ? allCases.filter((c) => c.id.includes(args.case!)) : allCases;
@@ -89,15 +103,15 @@ interface JudgeResult {
   ms: number;
 }
 
-async function runJudge(): Promise<{ results: JudgeResult[]; passed: boolean; summary: string }> {
+async function runJudge(provider: Provider): Promise<{ results: JudgeResult[]; passed: boolean; summary: string }> {
   const concurrency = Number(args.concurrency);
-  console.log(`Judging ${cases.length} pairs with ${args.model ?? MODELS.judge} (effort ${args.effort})...`);
+  console.log(`Judging ${cases.length} pairs with ${provider.name}/${provider.modelFor("judge")}...`);
   const results = await mapLimit(cases, concurrency, async (c): Promise<JudgeResult> => {
     const started = Date.now();
     const base = { id: c.id, belief: c.belief.text, expected: c.expected, why: c.why };
     try {
       const verdict = await judgeBelief(buildJudgeInput(c), {
-        model: args.model,
+        provider,
         effort: args.effort as "low" | "medium" | "high" | "xhigh" | "max",
       });
       const mark = (verdict.verdict === "holds") === (c.expected === "holds") ? "right" : "WRONG";
@@ -142,11 +156,11 @@ function checkExtraction(p: ExtractionCase, ex: Extraction): { pass: boolean; no
   return { pass: notes.length === 0, notes };
 }
 
-async function runExtract(): Promise<{ results: ExtractResult[]; summary: string }> {
-  console.log(`\nExtracting beliefs from ${prompts.length} prompts with ${args.model ?? MODELS.extractor}...`);
+async function runExtract(provider: Provider): Promise<{ results: ExtractResult[]; summary: string }> {
+  console.log(`\nExtracting beliefs from ${prompts.length} prompts with ${provider.name}/${provider.modelFor("extractor")}...`);
   const results = await mapLimit(prompts, Number(args.concurrency), async (p): Promise<ExtractResult> => {
     try {
-      const extraction = await extractBeliefs(p.prompt, { model: args.model });
+      const extraction = await extractBeliefs(p.prompt, { provider });
       const { pass, notes } = checkExtraction(p, extraction);
       console.log(`  ${pass ? "ok  " : "MISS"} ${p.id.padEnd(22)} ${extraction.beliefs.map((b) => b.text).join(" | ") || "(none)"}`);
       return { id: p.id, prompt: p.prompt, extraction, pass, notes };
@@ -159,8 +173,8 @@ async function runExtract(): Promise<{ results: ExtractResult[]; summary: string
   return { results, summary: `Extraction: ${passed}/${results.length} prompts gave the expected beliefs.` };
 }
 
-function report(judge?: Awaited<ReturnType<typeof runJudge>>, extract?: Awaited<ReturnType<typeof runExtract>>): string {
-  const lines: string[] = [`# Spike results`, ``, `Run at ${new Date().toISOString()}.`, ``];
+function report(providerLabel: string, judge?: Awaited<ReturnType<typeof runJudge>>, extract?: Awaited<ReturnType<typeof runExtract>>): string {
+  const lines: string[] = [`# Spike results`, ``, `Run at ${new Date().toISOString()} with ${providerLabel}.`, ``];
   if (judge) {
     lines.push(`## Judge`, ``, "```", judge.summary, "```", ``);
     lines.push(`| Case | Belief | Expected | Got | Confidence | Reason |`, `|---|---|---|---|---|---|`);
@@ -189,12 +203,13 @@ async function main(): Promise<number> {
   if (args["dry-run"]) return dryRun();
   if (dryRun() !== 0) return 1;
   console.log("");
-  const judge = args.only === "extract" ? undefined : await runJudge();
-  const extract = args.only === "judge" ? undefined : await runExtract();
+  const provider = makeProvider();
+  const judge = args.only === "extract" ? undefined : await runJudge(provider);
+  const extract = args.only === "judge" ? undefined : await runExtract(provider);
 
   const errors = [...(judge?.results ?? []), ...(extract?.results ?? [])].map((r) => r.error ?? "");
-  if (errors.length > 0 && errors.every((e) => /authentication|api key|apikey/i.test(e))) {
-    console.log("\nEvery call failed to authenticate. Run `ant auth login` or set ANTHROPIC_API_KEY, then try again.\n");
+  if (errors.length > 0 && errors.every((e) => /authentication|api key|apikey|api_key|permission_denied|unauthenticated/i.test(e))) {
+    console.log("\nEvery call failed to authenticate. Set GEMINI_API_KEY (or run `ant auth login` / set ANTHROPIC_API_KEY for Claude), then try again.\n");
     return 1;
   }
 
@@ -202,7 +217,7 @@ async function main(): Promise<number> {
   const outDir = fileURLToPath(new URL(`../results/${stamp}/`, import.meta.url));
   mkdirSync(outDir, { recursive: true });
   writeFileSync(join(outDir, "results.json"), JSON.stringify({ judge, extract }, null, 2));
-  writeFileSync(join(outDir, "report.md"), report(judge, extract));
+  writeFileSync(join(outDir, "report.md"), report(`${provider.name}/${provider.modelFor("judge")}`, judge, extract));
 
   console.log("");
   if (judge) console.log(judge.summary);
