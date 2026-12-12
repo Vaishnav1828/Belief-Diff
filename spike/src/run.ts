@@ -22,6 +22,7 @@ import {
   scoreVerdicts,
   type Extraction,
   type Provider,
+  QuotaExhaustedError,
   type ScoredCase,
   type Verdict,
 } from "@belief-diff/core";
@@ -53,8 +54,21 @@ function makeProvider() {
 }
 
 const allCases: SpikeCase[] = [...brokenCases, ...holdsCases];
-const cases = args.case ? allCases.filter((c) => c.id.includes(args.case!)) : allCases;
-const prompts = args.case ? extractionCases.filter((p) => p.id.includes(args.case!)) : extractionCases;
+// --case takes one or more comma-separated id fragments: --case b10,h05,h06
+const caseFilters = args.case?.split(",").map((f) => f.trim()).filter(Boolean);
+const pick = (id: string) => !caseFilters || caseFilters.some((f) => id.includes(f));
+const cases = allCases.filter((c) => pick(c.id));
+const prompts = extractionCases.filter((p) => pick(p.id));
+
+/** Set once a provider reports its quota is used up, so no more requests go out. */
+let quotaStop: string | undefined;
+
+function noteQuota(err: unknown) {
+  if (err instanceof QuotaExhaustedError && !quotaStop) {
+    quotaStop = err.message;
+    console.log(`  STOP  ${err.message}. Skipping the remaining calls.`);
+  }
+}
 
 async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const results: R[] = new Array(items.length);
@@ -109,6 +123,7 @@ async function runJudge(provider: Provider): Promise<{ results: JudgeResult[]; p
   const results = await mapLimit(cases, concurrency, async (c): Promise<JudgeResult> => {
     const started = Date.now();
     const base = { id: c.id, belief: c.belief.text, expected: c.expected, why: c.why };
+    if (quotaStop) return { ...base, error: `skipped: ${quotaStop}`, ms: 0 };
     try {
       const verdict = await judgeBelief(buildJudgeInput(c), {
         provider,
@@ -118,6 +133,7 @@ async function runJudge(provider: Provider): Promise<{ results: JudgeResult[]; p
       console.log(`  ${mark.padEnd(5)} ${c.id.padEnd(34)} expected ${c.expected.padEnd(7)} got ${verdict.verdict}`);
       return { ...base, verdict, ms: Date.now() - started };
     } catch (err) {
+      noteQuota(err);
       console.log(`  ERROR ${c.id}: ${(err as Error).message}`);
       return { ...base, error: (err as Error).message, ms: Date.now() - started };
     }
@@ -132,6 +148,7 @@ async function runJudge(provider: Provider): Promise<{ results: JudgeResult[]; p
     `Judge: ${score.correct}/${score.total} right (${score.exact}/${score.total} exact status).`,
     `False alarms: ${score.falseAlarms.length ? score.falseAlarms.join(", ") : "none"}.`,
     `Misses: ${score.misses.length ? score.misses.join(", ") : "none"}.`,
+    `No verdict (error or skipped): ${score.errors.length ? score.errors.join(", ") : "none"}.`,
     `Gate (16 of 20): ${score.passedGate ? "PASSED" : "NOT PASSED"}.`,
   ].join("\n");
   return { results, passed: score.passedGate, summary };
@@ -159,12 +176,14 @@ function checkExtraction(p: ExtractionCase, ex: Extraction): { pass: boolean; no
 async function runExtract(provider: Provider): Promise<{ results: ExtractResult[]; summary: string }> {
   console.log(`\nExtracting beliefs from ${prompts.length} prompts with ${provider.name}/${provider.modelFor("extractor")}...`);
   const results = await mapLimit(prompts, Number(args.concurrency), async (p): Promise<ExtractResult> => {
+    if (quotaStop) return { id: p.id, prompt: p.prompt, error: `skipped: ${quotaStop}`, pass: false, notes: [] };
     try {
       const extraction = await extractBeliefs(p.prompt, { provider });
       const { pass, notes } = checkExtraction(p, extraction);
       console.log(`  ${pass ? "ok  " : "MISS"} ${p.id.padEnd(22)} ${extraction.beliefs.map((b) => b.text).join(" | ") || "(none)"}`);
       return { id: p.id, prompt: p.prompt, extraction, pass, notes };
     } catch (err) {
+      noteQuota(err);
       console.log(`  ERROR ${p.id}: ${(err as Error).message}`);
       return { id: p.id, prompt: p.prompt, error: (err as Error).message, pass: false, notes: [] };
     }

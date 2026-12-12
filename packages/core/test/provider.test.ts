@@ -99,3 +99,34 @@ describe("Gemini schemas", () => {
     ).rejects.toThrow(/declined/);
   });
 });
+
+describe("Gemini quota handling", () => {
+  it("parses retry delays", async () => {
+    const { parseRetryDelayMs } = await import("../src/providers/gemini.js");
+    expect(parseRetryDelayMs("Please retry in 15h35m59.003s.")).toBe(((15 * 60 + 35) * 60 + 59.003) * 1000);
+    expect(parseRetryDelayMs("Please retry in 12.5s.")).toBe(12_500);
+    expect(parseRetryDelayMs("no hint")).toBeUndefined();
+  });
+
+  it("stops on a daily quota instead of retrying", async () => {
+    let calls = 0;
+    const fakeFetch = (async () => {
+      calls++;
+      return new Response(
+        JSON.stringify({
+          error: {
+            code: 429,
+            status: "RESOURCE_EXHAUSTED",
+            message: "Generate content requests per day limit exceeded on Free Tier. Please retry in 15h35m59s.",
+          },
+        }),
+        { status: 429, headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch;
+    const provider = geminiProvider({ apiKey: "test", rpm: 0, fetch: fakeFetch });
+    await expect(provider.generate({ role: "judge", system: "s", user: "u", schema: Verdict })).rejects.toThrow(
+      /daily quota/,
+    );
+    expect(calls).toBe(1);
+  });
+});

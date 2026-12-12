@@ -14,7 +14,14 @@ describe("scoreVerdicts", () => {
     expect(score.correct).toBe(3);
     expect(score.exact).toBe(2);
     expect(score.falseAlarms).toEqual(["d"]);
-    expect(score.misses).toEqual(["e", "f"]);
+    expect(score.misses).toEqual(["e"]);
+    expect(score.errors).toEqual(["f"]);
+  });
+
+  it("never counts a missing verdict as right, even for a harmless change", () => {
+    const score = scoreVerdicts([{ id: "h", expected: "holds", got: "error" }]);
+    expect(score.correct).toBe(0);
+    expect(score.errors).toEqual(["h"]);
   });
 
   it("passes the gate at 16 of 20 and fails at 15", () => {

@@ -1,6 +1,6 @@
-import { GoogleGenAI } from "@google/genai";
+import { ApiError, GoogleGenAI } from "@google/genai";
 import { z } from "zod";
-import { RefusalError, type Provider, type Role, type StructuredRequest } from "./types.js";
+import { QuotaExhaustedError, RefusalError, type Provider, type Role, type StructuredRequest } from "./types.js";
 
 /**
  * Gemini 3.8 Flash is on the Gemini API free tier. Override with
@@ -27,6 +27,16 @@ function throttle(rpm: number) {
   };
 }
 
+/** Parse "Please retry in 15h35m59.0s" / "retry in 12.5s" from a 429 message. */
+export function parseRetryDelayMs(message: string): number | undefined {
+  const m = /retry in\s+(?:(\d+)h)?(?:(\d+)m(?!s))?(?:([\d.]+)s)?/i.exec(message);
+  if (!m || (!m[1] && !m[2] && !m[3])) return undefined;
+  return ((Number(m[1] ?? 0) * 60 + Number(m[2] ?? 0)) * 60 + Number(m[3] ?? 0)) * 1000;
+}
+
+/** Longest wait we sit through on a per-minute 429 before giving up. */
+const MAX_RETRY_WAIT_MS = 90_000;
+
 /** Gemini's JSON Schema subset has no `$schema` keyword. */
 export function toGeminiSchema(schema: z.ZodType): unknown {
   const { $schema: _ignored, ...rest } = z.toJSONSchema(schema) as Record<string, unknown>;
@@ -49,7 +59,8 @@ export function geminiProvider(opts: GeminiOptions = {}): Provider {
   const client = new GoogleGenAI({
     apiKey,
     httpOptions: {
-      retryOptions: { attempts: 6, initialDelay: 5, maxDelay: 60 },
+      // 429s are handled below: a daily quota must not be retried.
+      retryOptions: { attempts: 4, initialDelay: 2, maxDelay: 30, httpStatusCodes: [408, 500, 502, 503, 504] },
       ...(opts.fetch ? { fetch: opts.fetch } : {}),
     },
   });
@@ -59,16 +70,36 @@ export function geminiProvider(opts: GeminiOptions = {}): Provider {
     name: "gemini",
     modelFor,
     async generate<T>(req: StructuredRequest<T>): Promise<T> {
-      await wait();
-      const response = await client.models.generateContent({
-        model: req.model ?? modelFor(req.role),
-        contents: req.user,
-        config: {
-          systemInstruction: req.system,
-          responseMimeType: "application/json",
-          responseJsonSchema: toGeminiSchema(req.schema),
-        },
-      });
+      const call = () =>
+        client.models.generateContent({
+          model: req.model ?? modelFor(req.role),
+          contents: req.user,
+          config: {
+            systemInstruction: req.system,
+            responseMimeType: "application/json",
+            responseJsonSchema: toGeminiSchema(req.schema),
+          },
+        });
+      let response: Awaited<ReturnType<typeof call>> | undefined;
+      for (let attempt = 1; !response; attempt++) {
+        await wait();
+        try {
+          response = await call();
+        } catch (err) {
+          if (!(err instanceof ApiError) || err.status !== 429) throw err;
+          const delay = parseRetryDelayMs(err.message);
+          const daily = /per ?day/i.test(err.message);
+          if (daily || delay === undefined || delay > MAX_RETRY_WAIT_MS || attempt >= 3) {
+            const label = daily ? "daily" : "rate";
+            throw new QuotaExhaustedError(
+              `Gemini ${label} quota used up for ${req.model ?? modelFor(req.role)}` +
+                (delay ? `; it resets in about ${Math.ceil(delay / 60_000)} min` : ""),
+              delay,
+            );
+          }
+          await new Promise((r) => setTimeout(r, delay));
+        }
+      }
       const candidate = response.candidates?.[0];
       const finish = candidate?.finishReason;
       if (response.promptFeedback?.blockReason) throw new RefusalError(response.promptFeedback.blockReason);

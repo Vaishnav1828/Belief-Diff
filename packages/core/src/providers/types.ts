@@ -29,3 +29,13 @@ export class RefusalError extends Error {
     super(`Model declined the request (${category ?? "no reason given"})`);
   }
 }
+
+/**
+ * The provider's quota is used up (for example a free-tier daily limit).
+ * Callers should stop sending requests rather than retry.
+ */
+export class QuotaExhaustedError extends Error {
+  constructor(message: string, public readonly retryAfterMs?: number) {
+    super(message);
+  }
+}

@@ -21,8 +21,10 @@ export interface Score {
   exact: number;
   /** Harmless changes flagged as broken or weakened. */
   falseAlarms: string[];
-  /** Real breaks the judge said held, could not decide, or errored on. */
+  /** Real breaks the judge said held or could not decide. */
   misses: string[];
+  /** Cases with no verdict (API error or skipped). Always counted as wrong. */
+  errors: string[];
   passedGate: boolean;
 }
 
@@ -34,10 +36,15 @@ export function scoreVerdicts(cases: ScoredCase[], gateRatio = GATE_RATIO): Scor
   let exact = 0;
   const falseAlarms: string[] = [];
   const misses: string[] = [];
+  const errors: string[] = [];
   for (const c of cases) {
+    if (c.got === "error") {
+      errors.push(c.id);
+      continue;
+    }
     if (c.got === c.expected) exact++;
     const shouldAlarm = isAlarm(c.expected);
-    const didAlarm = c.got !== "error" && isAlarm(c.got);
+    const didAlarm = isAlarm(c.got);
     if (shouldAlarm === didAlarm) correct++;
     else if (didAlarm) falseAlarms.push(c.id);
     else misses.push(c.id);
@@ -48,6 +55,7 @@ export function scoreVerdicts(cases: ScoredCase[], gateRatio = GATE_RATIO): Scor
     exact,
     falseAlarms,
     misses,
+    errors,
     passedGate: cases.length > 0 && correct >= Math.ceil(cases.length * gateRatio),
   };
 }
