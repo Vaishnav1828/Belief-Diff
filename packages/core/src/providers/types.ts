@@ -21,6 +21,13 @@ export interface Provider {
   name: "anthropic" | "gemini" | "ollama";
   modelFor(role: Role): string;
   generate<T>(req: StructuredRequest<T>): Promise<T>;
+  /**
+   * A small local model. The judge and extractor add a think-first field and
+   * worked examples for these; hosted models keep the plain prompts.
+   */
+  smallModel?: boolean;
+  /** Load the model ahead of the first real call, where that is slow. */
+  warmUp?(role?: Role): Promise<void>;
 }
 
 /** The model declined to answer (a safety filter, not an error in our request). */

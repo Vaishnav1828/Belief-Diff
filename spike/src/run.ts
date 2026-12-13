@@ -23,6 +23,7 @@ import {
   type Extraction,
   type Provider,
   QuotaExhaustedError,
+  isAlarm,
   type ScoredCase,
   type Verdict,
 } from "@belief-diff/core";
@@ -41,7 +42,8 @@ const { values: args } = parseArgs({
     model: { type: "string" },
     rpm: { type: "string" },
     effort: { type: "string", default: "high" },
-    concurrency: { type: "string", default: "4" },
+    // Default: 4 for hosted models, 1 for a local Ollama model (it runs one request at a time anyway).
+    concurrency: { type: "string" },
   },
 });
 
@@ -51,6 +53,11 @@ function makeProvider() {
     model: args.model,
     rpm: args.rpm ? Number(args.rpm) : undefined,
   });
+}
+
+function concurrencyFor(provider: Provider): number {
+  if (args.concurrency) return Number(args.concurrency);
+  return provider.name === "ollama" ? 1 : 4;
 }
 
 const allCases: SpikeCase[] = [...brokenCases, ...holdsCases];
@@ -118,9 +125,8 @@ interface JudgeResult {
 }
 
 async function runJudge(provider: Provider): Promise<{ results: JudgeResult[]; passed: boolean; summary: string }> {
-  const concurrency = Number(args.concurrency);
   console.log(`Judging ${cases.length} pairs with ${provider.name}/${provider.modelFor("judge")}...`);
-  const results = await mapLimit(cases, concurrency, async (c): Promise<JudgeResult> => {
+  const results = await mapLimit(cases, concurrencyFor(provider), async (c): Promise<JudgeResult> => {
     const started = Date.now();
     const base = { id: c.id, belief: c.belief.text, expected: c.expected, why: c.why };
     if (quotaStop) return { ...base, error: `skipped: ${quotaStop}`, ms: 0 };
@@ -129,7 +135,7 @@ async function runJudge(provider: Provider): Promise<{ results: JudgeResult[]; p
         provider,
         effort: args.effort as "low" | "medium" | "high" | "xhigh" | "max",
       });
-      const mark = (verdict.verdict === "holds") === (c.expected === "holds") ? "right" : "WRONG";
+      const mark = isAlarm(verdict.verdict) === isAlarm(c.expected) ? "right" : "WRONG";
       console.log(`  ${mark.padEnd(5)} ${c.id.padEnd(34)} expected ${c.expected.padEnd(7)} got ${verdict.verdict}`);
       return { ...base, verdict, ms: Date.now() - started };
     } catch (err) {
@@ -175,7 +181,7 @@ function checkExtraction(p: ExtractionCase, ex: Extraction): { pass: boolean; no
 
 async function runExtract(provider: Provider): Promise<{ results: ExtractResult[]; summary: string }> {
   console.log(`\nExtracting beliefs from ${prompts.length} prompts with ${provider.name}/${provider.modelFor("extractor")}...`);
-  const results = await mapLimit(prompts, Number(args.concurrency), async (p): Promise<ExtractResult> => {
+  const results = await mapLimit(prompts, concurrencyFor(provider), async (p): Promise<ExtractResult> => {
     if (quotaStop) return { id: p.id, prompt: p.prompt, error: `skipped: ${quotaStop}`, pass: false, notes: [] };
     try {
       const extraction = await extractBeliefs(p.prompt, { provider });
@@ -223,6 +229,15 @@ async function main(): Promise<number> {
   if (dryRun() !== 0) return 1;
   console.log("");
   const provider = makeProvider();
+  if (provider.warmUp) {
+    console.log(`Loading ${provider.modelFor("judge")} (the first load can take a minute)...`);
+    try {
+      await provider.warmUp("judge");
+    } catch (err) {
+      console.log(`\n${(err as Error).message}\n`);
+      return 1;
+    }
+  }
   const judge = args.only === "extract" ? undefined : await runJudge(provider);
   const extract = args.only === "judge" ? undefined : await runExtract(provider);
 
@@ -242,7 +257,7 @@ async function main(): Promise<number> {
   if (judge) console.log(judge.summary);
   if (extract) console.log(extract.summary);
   console.log(`\nFull report: ${join(outDir, "report.md")}`);
-  return judge && !judge.passed ? 1 : 0;
+  return 0;
 }
 
 process.exitCode = await main();

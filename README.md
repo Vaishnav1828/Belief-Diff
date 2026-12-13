@@ -85,7 +85,12 @@ Ollama runs at `http://127.0.0.1:11434` by default (`OLLAMA_HOST` to change
 it). The context window is raised to 16k tokens so the judge sees the whole
 before and after code (`OLLAMA_NUM_CTX` to change it). A small local model
 is weaker than Gemini or Claude, so expect a lower score; the spike tells
-you exactly which cases it got wrong. Without a GPU, a full run can take
+you exactly which cases it got wrong. For local models the spike loads the
+model before the first call, sends one request at a time, and the judge asks
+the model to write its reasoning before the verdict (hosted models keep the
+plain prompt). That small-model guidance was written after seeing
+`qwen2.5-coder:7b` score 11/20 on this same spike, so its score here is
+optimistic; the 30-change benchmark is the fair test. Without a GPU, a full run can take
 10 to 30 minutes.
 
 | Provider | Judge and extractor | Triage (planned) |
