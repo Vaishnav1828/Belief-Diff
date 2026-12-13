@@ -39,3 +39,21 @@ describe("spike fixtures", () => {
     expect(coversAll("Auth is messy", ["admin"])).toBe(false);
   });
 });
+
+describe("Windows line endings", () => {
+  it("applies every edit when the toy repo was checked out with CRLF", async () => {
+    const { mkdtempSync, cpSync, readdirSync, readFileSync, writeFileSync, statSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const { tmpdir } = await import("node:os");
+    const { TOY_REPO } = await import("../src/load.js");
+    const root = mkdtempSync(join(tmpdir(), "toy-crlf-"));
+    cpSync(TOY_REPO, root, { recursive: true });
+    const walk = (dir: string): string[] =>
+      readdirSync(dir).flatMap((f) => (statSync(join(dir, f)).isDirectory() ? walk(join(dir, f)) : [join(dir, f)]));
+    for (const file of walk(root)) writeFileSync(file, readFileSync(file, "utf8").replace(/\n/g, "\r\n"));
+    for (const c of all) {
+      const input = buildJudgeInput(c, root.endsWith("/") ? root : `${root}/`);
+      for (const ch of input.changes) expect(ch.before ?? "").not.toContain("\r");
+    }
+  });
+});

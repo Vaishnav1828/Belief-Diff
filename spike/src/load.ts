@@ -6,9 +6,14 @@ import type { Edit, SpikeCase } from "./types.js";
 
 export const TOY_REPO = fileURLToPath(new URL("../toy-repo/", import.meta.url));
 
+export function toLf(text: string): string {
+  return text.replace(/\r\n/g, "\n");
+}
+
 export function readToyFile(path: string, root = TOY_REPO): string | null {
   const full = join(root, path);
-  return existsSync(full) ? readFileSync(full, "utf8") : null;
+  // Normalize Windows line endings (git autocrlf) so the edits' multi-line matches still apply.
+  return existsSync(full) ? toLf(readFileSync(full, "utf8")) : null;
 }
 
 function applyEdit(edit: Edit, before: string | null): string | null {
@@ -16,10 +21,12 @@ function applyEdit(edit: Edit, before: string | null): string | null {
     if (before === null) throw new Error(`${edit.path}: cannot delete a file that does not exist`);
     return null;
   }
-  if ("after" in edit) return edit.after;
+  if ("after" in edit) return toLf(edit.after);
   if (before === null) throw new Error(`${edit.path}: replace edit on a file that does not exist`);
   let text = before;
-  for (const [oldText, newText] of edit.replace) {
+  for (const [rawOld, rawNew] of edit.replace) {
+    const oldText = toLf(rawOld);
+    const newText = toLf(rawNew);
     const count = text.split(oldText).length - 1;
     if (count !== 1) {
       throw new Error(
