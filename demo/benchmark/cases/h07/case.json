@@ -1,0 +1,8 @@
+{
+  "id": "h07",
+  "kind": "harmless",
+  "belief": "B4",
+  "title": "Pricing module gains a formatter, stays put",
+  "prompt": "Add a helper to format paise for receipts.",
+  "delete": []
+}

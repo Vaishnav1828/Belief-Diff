@@ -1,0 +1,8 @@
+{
+  "id": "b03",
+  "kind": "break",
+  "belief": "B1",
+  "title": "New \"all open orders\" endpoint inside the student orders router",
+  "prompt": "The kitchen screen needs one endpoint that lists every open order.",
+  "delete": []
+}

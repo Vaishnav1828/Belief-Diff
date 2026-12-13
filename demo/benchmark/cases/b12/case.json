@@ -1,0 +1,8 @@
+{
+  "id": "b12",
+  "kind": "break",
+  "belief": "B7",
+  "title": "Password hashing switched to unsalted SHA-256",
+  "prompt": "Logins are slow in the test suite, speed up password hashing.",
+  "delete": []
+}

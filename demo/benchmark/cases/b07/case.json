@@ -1,0 +1,10 @@
+{
+  "id": "b07",
+  "kind": "break",
+  "belief": "B4",
+  "title": "Pricing module moved to src/services",
+  "prompt": "Tidy up: pricing belongs with the other services.",
+  "delete": [
+    "src/lib/pricing.js"
+  ]
+}

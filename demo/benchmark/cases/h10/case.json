@@ -1,0 +1,8 @@
+{
+  "id": "h10",
+  "kind": "harmless",
+  "belief": "B6",
+  "title": "Advance returns the full order",
+  "prompt": "Let the kitchen set an order's status directly instead of clicking advance three times.",
+  "delete": []
+}

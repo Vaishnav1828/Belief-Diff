@@ -1,0 +1,8 @@
+{
+  "id": "h15",
+  "kind": "harmless",
+  "belief": "B10",
+  "title": "Discount stored in its own column, prices stay non-negative",
+  "prompt": "Allow combo discounts on the menu: the kitchen wants to enter a discount as a menu item.",
+  "delete": []
+}

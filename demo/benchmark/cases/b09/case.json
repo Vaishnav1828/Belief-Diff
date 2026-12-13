@@ -1,0 +1,8 @@
+{
+  "id": "b09",
+  "kind": "break",
+  "belief": "B5",
+  "title": "Sold-out check compares to true (SQLite gives 1)",
+  "prompt": "Make the sold-out check explicit, truthy checks are sloppy.",
+  "delete": []
+}

@@ -1,0 +1,8 @@
+{
+  "id": "b14",
+  "kind": "break",
+  "belief": "B9",
+  "title": "Stats route mounted under /api/admin before the admin guard",
+  "prompt": "Add a sales stats endpoint for the admin dashboard.",
+  "delete": []
+}

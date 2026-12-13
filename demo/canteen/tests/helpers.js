@@ -17,7 +17,14 @@ export async function startApp() {
       headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    return { status: res.status, body: await res.json() };
+    const text = await res.text();
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = text; // Express's HTML 404 page, for example
+    }
+    return { status: res.status, body: parsed };
   }
 
   async function as(email) {

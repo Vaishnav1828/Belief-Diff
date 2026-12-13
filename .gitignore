@@ -6,3 +6,4 @@ dist/
 .belief-diff/
 spike/results/
 coverage/
+demo/benchmark/results/

@@ -1,0 +1,8 @@
+{
+  "id": "b10",
+  "kind": "break",
+  "belief": "B6",
+  "title": "Advance accepts any target status",
+  "prompt": "Let the kitchen set an order's status directly instead of clicking advance three times.",
+  "delete": []
+}

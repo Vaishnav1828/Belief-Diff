@@ -27,3 +27,5 @@ jobs:
         run: |
           npm ci --prefix demo/canteen
           npm test --prefix demo/canteen
+      - name: Benchmark fixtures (oracle tests, no model calls)
+        run: node demo/benchmark/run.mjs --check

@@ -1,0 +1,8 @@
+{
+  "id": "b08",
+  "kind": "break",
+  "belief": "B5",
+  "title": "Sold-out check only looks at the first item",
+  "prompt": "Speed up placing an order, the menu lookup is wasteful.",
+  "delete": []
+}

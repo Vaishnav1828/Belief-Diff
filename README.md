@@ -26,7 +26,7 @@ Systems & Dev Tools. Work on this project started on 12 Dec 2026.
 | Verification ladder: triage, static checks, judge, probe tests | Done: triage by anchors, static location check, judge, probe tests in git worktrees with the "must pass before" rule, cached verdicts |
 | Dashboard card, Fix and Pin actions | Done: `bd dashboard` (React) and `bd fix`, `bd probe`, `bd pin <id>`, `bd accept` |
 | Canteen demo app | Done: `demo/canteen` (Express + SQLite) with the recorded cache-leak change |
-| Benchmark: 30 seeded agent changes | Not started |
+| Benchmark: 30 seeded agent changes | Harness and 30 fixtures done (`demo/benchmark`), all checked by oracle tests. Waiting on a real model run |
 
 ## Quick start
 
@@ -148,6 +148,41 @@ node ../genhacks/packages/cli/dist/bd.js dashboard
 
 If you ran `npm link -w belief-diff` (below), `bd check` and `bd dashboard`
 work in place of the long `node ...bd.js` commands.
+
+## The benchmark
+
+`demo/benchmark` holds 30 recorded agent changes on the canteen app, written
+the same way as the spike: 15 that break one of 10 beliefs, and 15 harmless
+twins that touch the same code and keep the belief. Each break is a quiet,
+realistic mistake: an orders cache keyed by URL only, an order lookup that
+drops the owner filter, an off-by-one in the open-order limit, a sold-out
+check that compares SQLite's `1` to `true`, a stats route mounted before the
+admin guard, a service charge that leaves fractional paise, and so on.
+
+Every fixture is proven by a hand-written **oracle test** per belief: on each
+break exactly that belief's oracle fails, and on each harmless twin every
+oracle passes. The app's own test suite catches only 1 of the 15 breaks.
+Checking the fixtures needs no model:
+
+```
+npm install --prefix demo/canteen
+node demo/benchmark/run.mjs --check
+```
+
+The benchmark itself runs Belief Diff on each change (10 pinned beliefs,
+probes on) and reports breaks caught, breaks proven by a probe, harmless
+changes with no alarm, and false alarms:
+
+```
+node demo/benchmark/run.mjs --provider ollama
+```
+
+A full run makes about 200 model calls (around 7 per change). That's free on
+Ollama but slow without a GPU (an hour or more). A free Gemini key allows
+about 20 calls a day per model, so on Gemini run a few cases at a time with
+`--only b01,h01,b02,h02` and continue the same results with
+`--resume demo/benchmark/results/<folder>`; Gemini and Claude runs ask for
+`--yes` first. Results go to `demo/benchmark/results/<time>/report.md`.
 
 ## Using it on a repo
 
@@ -281,6 +316,7 @@ packages/core     ...and probe tests (writing them, worktree runner, "must pass 
 packages/cli      the `bd` command, the Claude Code hook handlers, Fix/Pin/Accept, the dashboard server
 packages/dashboard  the dashboard card (React, built with Vite, served by `bd dashboard`)
 demo/             the canteen demo app, its setup script and the recorded agent changes
+demo/benchmark/   30 agent changes, 10 oracle tests and the benchmark runner
 spike/            gate 1 spike: toy repo, 20 belief/diff pairs, 10 prompts, runner
 ```
 

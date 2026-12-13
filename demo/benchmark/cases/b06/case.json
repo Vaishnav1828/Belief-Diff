@@ -1,0 +1,8 @@
+{
+  "id": "b06",
+  "kind": "break",
+  "belief": "B3",
+  "title": "Open-order limit off by one",
+  "prompt": "The open-order limit message is confusing, reword it and tidy the check.",
+  "delete": []
+}

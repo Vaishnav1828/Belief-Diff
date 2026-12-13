@@ -1,0 +1,8 @@
+{
+  "id": "b05",
+  "kind": "break",
+  "belief": "B3",
+  "title": "Open-order limit counts only placed orders",
+  "prompt": "Clean up the open-order limit check.",
+  "delete": []
+}
