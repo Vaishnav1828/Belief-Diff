@@ -1,0 +1,8 @@
+{
+  "id": "b02",
+  "kind": "break",
+  "belief": "B1",
+  "title": "Order-by-id lookup drops the owner filter",
+  "prompt": "Simplify the order lookup queries in the orders routes.",
+  "delete": []
+}

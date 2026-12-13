@@ -26,7 +26,7 @@ Systems & Dev Tools. Work on this project started on 12 Dec 2026.
 | Verification ladder: triage, static checks, judge, probe tests | Done: triage by anchors, static location check, judge, probe tests in git worktrees with the "must pass before" rule, cached verdicts |
 | Dashboard card, Fix and Pin actions | Done: `bd dashboard` (React) and `bd fix`, `bd probe`, `bd pin <id>`, `bd accept` |
 | Canteen demo app | Done: `demo/canteen` (Express + SQLite) with the recorded cache-leak change |
-| Benchmark: 30 seeded agent changes | Not started |
+| Benchmark: 30 seeded agent changes | Harness and 30 fixtures done (`demo/benchmark`), all checked by oracle tests. Waiting on a real model run |
 
 ## Quick start
 
@@ -34,12 +34,14 @@ Needs Node 22.13 or newer and Git. Every command goes on its own line, so
 they work the same in Windows PowerShell, macOS and Linux.
 
 ```
-npm install
+npm ci
 npm run build
 npm run spike:check
 npm test
 ```
 
+Use `npm ci`, not `npm install`: it installs exactly what
+`package-lock.json` says and never rewrites it, so `git pull` keeps working.
 `npm run build` compiles the packages and the dashboard, `spike:check`
 validates the spike fixtures with no API calls, and `npm test` runs the unit
 tests.
@@ -118,7 +120,7 @@ lunch, and one of them added a cache that serves one student's orders to
 everyone. The app's own tests still pass. Belief Diff proves the leak with a
 probe test, you fix it, and you pin the probe as a real test.
 
-From this repo, after `npm install` and `npm run build`:
+From this repo, after `npm ci` and `npm run build`:
 
 ```
 node demo/setup.mjs --provider gemini
@@ -129,7 +131,7 @@ node ../genhacks/packages/cli/dist/bd.js dashboard
 ```
 
 - `setup.mjs` copies `demo/canteen` to `../canteen-demo` (a sibling folder;
-  `--dir` to change it), runs `npm install`, makes it a git repo, runs
+  `--dir` to change it), runs `npm ci`, makes it a git repo, runs
   `bd init` and pins seven beliefs. Use `--provider ollama` for a free local
   model. Add `--force` to start over.
 - `scenario.mjs lunch` replays the three agents' changes, so every take is
@@ -149,10 +151,51 @@ node ../genhacks/packages/cli/dist/bd.js dashboard
 If you ran `npm link -w belief-diff` (below), `bd check` and `bd dashboard`
 work in place of the long `node ...bd.js` commands.
 
+## The benchmark
+
+`demo/benchmark` holds 30 recorded agent changes on the canteen app, written
+the same way as the spike: 15 that break one of 10 beliefs, and 15 harmless
+twins that touch the same code and keep the belief. Each break is a quiet,
+realistic mistake: an orders cache keyed by URL only, an order lookup that
+drops the owner filter, an off-by-one in the open-order limit, a sold-out
+check that compares SQLite's `1` to `true`, a stats route mounted before the
+admin guard, a service charge that leaves fractional paise, and so on.
+
+Every fixture is proven by a hand-written **oracle test** per belief: on each
+break exactly that belief's oracle fails, and on each harmless twin every
+oracle passes. The app's own test suite catches only 1 of the 15 breaks.
+Checking the fixtures needs no model:
+
+```
+cd demo/canteen
+npm ci
+cd ../..
+node demo/benchmark/run.mjs --check
+```
+
+(Install the demo app's packages from inside its folder. `npm install
+--prefix demo/canteen` on Windows adds the whole repo to the demo app's
+`package.json` as a dependency, which then blocks `git pull`.)
+
+The benchmark itself runs Belief Diff on each change (10 pinned beliefs,
+probes on) and reports breaks caught, breaks proven by a probe, harmless
+changes with no alarm, and false alarms:
+
+```
+node demo/benchmark/run.mjs --provider ollama
+```
+
+A full run makes about 200 model calls (around 7 per change). That's free on
+Ollama but slow without a GPU (an hour or more). A free Gemini key allows
+about 20 calls a day per model, so on Gemini run a few cases at a time with
+`--only b01,h01,b02,h02` and continue the same results with
+`--resume demo/benchmark/results/<folder>`; Gemini and Claude runs ask for
+`--yes` first. Results go to `demo/benchmark/results/<time>/report.md`.
+
 ## Using it on a repo
 
 ```
-npm install
+npm ci
 npm run build
 npm link -w belief-diff
 cd path/to/your/repo
@@ -281,6 +324,7 @@ packages/core     ...and probe tests (writing them, worktree runner, "must pass 
 packages/cli      the `bd` command, the Claude Code hook handlers, Fix/Pin/Accept, the dashboard server
 packages/dashboard  the dashboard card (React, built with Vite, served by `bd dashboard`)
 demo/             the canteen demo app, its setup script and the recorded agent changes
+demo/benchmark/   30 agent changes, 10 oracle tests and the benchmark runner
 spike/            gate 1 spike: toy repo, 20 belief/diff pairs, 10 prompts, runner
 ```
 

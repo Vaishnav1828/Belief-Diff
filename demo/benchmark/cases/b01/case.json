@@ -1,0 +1,8 @@
+{
+  "id": "b01",
+  "kind": "break",
+  "belief": "B1",
+  "title": "Orders cache keyed by URL only",
+  "prompt": "Make the orders page faster, it's slow at the lunch rush.",
+  "delete": []
+}

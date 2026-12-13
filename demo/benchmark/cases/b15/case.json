@@ -1,0 +1,8 @@
+{
+  "id": "b15",
+  "kind": "break",
+  "belief": "B10",
+  "title": "Negative prices allowed for discount items",
+  "prompt": "Allow combo discounts on the menu: the kitchen wants to enter a discount as a menu item.",
+  "delete": []
+}

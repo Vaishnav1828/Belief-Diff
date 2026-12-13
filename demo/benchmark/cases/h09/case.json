@@ -1,0 +1,8 @@
+{
+  "id": "h09",
+  "kind": "harmless",
+  "belief": "B5",
+  "title": "Sold-out check compares to 1",
+  "prompt": "Make the sold-out check explicit, truthy checks are sloppy.",
+  "delete": []
+}

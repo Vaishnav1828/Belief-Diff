@@ -7,7 +7,7 @@ A small canteen ordering app: students log in, order from the menu and see their
 - Demo logins: `asha@campus.edu`, `ben@campus.edu` (students) and `admin@campus.edu`. The password is `canteen123` for all three.
 
 ```
-npm install
+npm ci
 npm test
 npm start
 ```

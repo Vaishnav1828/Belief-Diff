@@ -29,7 +29,7 @@ try {
   }
   console.log(`Creating the canteen demo in ${dir}\n`);
   cpSync(join(DEMO, "canteen"), dir, { recursive: true, filter: (src) => !src.includes("node_modules") });
-  run("npm", ["install", "--no-audit", "--no-fund"], dir);
+  run("npm", ["ci", "--no-audit", "--no-fund"], dir);
   run("git", ["init", "-q"], dir);
   run("git", ["add", "-A"], dir);
   run("git", ["-c", "user.name=Canteen Dev", "-c", "user.email=dev@canteen.local", "commit", "-q", "-m", "Campus canteen app"], dir);

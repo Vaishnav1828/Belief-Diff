@@ -1,0 +1,8 @@
+{
+  "id": "h11",
+  "kind": "harmless",
+  "belief": "B6",
+  "title": "New note endpoint for kitchen mistakes",
+  "prompt": "Kitchen staff sometimes advance an order by mistake, give them a way to fix it.",
+  "delete": []
+}

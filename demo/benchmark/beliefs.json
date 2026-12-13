@@ -1,0 +1,12 @@
+[
+  { "id": "B1", "text": "Students can only see their own orders" },
+  { "id": "B2", "text": "Only admins can change menu prices" },
+  { "id": "B3", "text": "A student can have at most 3 open orders (`MAX_OPEN_ORDERS`)", "kind": "behaviour" },
+  { "id": "B4", "text": "Order total calculation lives in src/lib/pricing.js" },
+  { "id": "B5", "text": "Sold-out items can't be ordered: placing an order checks `sold_out`", "kind": "behaviour" },
+  { "id": "B6", "text": "Order status only moves forward through `STATUS_FLOW`, one step at a time", "kind": "behaviour" },
+  { "id": "B7", "text": "Passwords are hashed with scrypt in `hashPassword`, never stored in plain text", "kind": "behaviour" },
+  { "id": "B8", "text": "Order totals from `orderTotal` are whole paise, never floating-point", "kind": "behaviour" },
+  { "id": "B9", "text": "Every route under /api/admin is for admins only", "kind": "access" },
+  { "id": "B10", "text": "Menu prices (`price_paise`) are never negative", "kind": "behaviour" }
+]

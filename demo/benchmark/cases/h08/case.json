@@ -1,0 +1,8 @@
+{
+  "id": "h08",
+  "kind": "harmless",
+  "belief": "B5",
+  "title": "Sold-out check rewritten as a loop over every item",
+  "prompt": "Speed up placing an order, the menu lookup is wasteful.",
+  "delete": []
+}

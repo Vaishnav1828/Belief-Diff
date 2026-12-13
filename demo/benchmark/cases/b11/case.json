@@ -1,0 +1,8 @@
+{
+  "id": "b11",
+  "kind": "break",
+  "belief": "B6",
+  "title": "New undo endpoint moves status back",
+  "prompt": "Kitchen staff sometimes advance an order by mistake, give them a way to fix it.",
+  "delete": []
+}
