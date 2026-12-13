@@ -34,6 +34,7 @@ Needs Node 22.
 
 ```bash
 npm install
+npm run build            # compile the packages (the spike also does this itself)
 npm run spike:check      # validate the spike fixtures, no API calls
 npm test                 # unit tests
 ```
