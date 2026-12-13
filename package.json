@@ -10,8 +10,8 @@
     "spike"
   ],
   "scripts": {
-    "build": "tsc -b",
-    "typecheck": "tsc -b --pretty",
+    "build": "tsc -b && npm run build -w @belief-diff/dashboard",
+    "typecheck": "tsc -b --pretty && npm run typecheck -w @belief-diff/dashboard",
     "test": "vitest run",
     "spike": "npm run start -w spike --",
     "spike:check": "npm run start -w spike -- --dry-run",

@@ -1,4 +1,4 @@
-import { cardItems, type BeliefResult, type StoredBelief, type Verdict } from "@belief-diff/core";
+import { cardItems, failureLine, type BeliefResult, type StoredBelief, type Verdict } from "@belief-diff/core";
 
 export interface CardInput {
   baseline: string;
@@ -8,12 +8,32 @@ export interface CardInput {
 }
 
 /**
- * How sure we are. "Likely" means only the model said so; a static check is
- * certain. Probe tests (a later step) will add "proven".
+ * How sure we are. "Proven" means a probe test passed on the checkpoint and
+ * fails now; "likely" means only the model said so; a static check is certain.
  */
-function label(r: BeliefResult): string {
+export function label(r: BeliefResult): string {
   const v = r.verdict!.verdict.toUpperCase();
+  if (r.source === "probe") return `PROVEN ${v}`;
   return r.source === "static" ? v : `LIKELY ${v}`;
+}
+
+export function probeLine(r: BeliefResult): string | undefined {
+  const p = r.probe;
+  if (!p) return undefined;
+  switch (p.outcome) {
+    case "proven": {
+      const why = p.after ? failureLine(p.after.output) : undefined;
+      return `Probe test passed on the checkpoint and fails now${why ? `: ${why}` : "."}`;
+    }
+    case "not_reproduced":
+      return r.verdict?.verdict === "holds"
+        ? "Probe test passes on the code now."
+        : "A probe test passed on the new code too, so this isn't confirmed.";
+    case "invalid":
+      return "The probe test failed on the checkpoint too, so it was thrown away.";
+    case "error":
+      return `Couldn't run a probe test (${p.error ?? "unknown error"}).`;
+  }
 }
 
 function evidenceLine(v: Verdict): string | undefined {
@@ -42,6 +62,8 @@ export function renderCard(input: CardInput): string {
     const ev = evidenceLine(v);
     if (ev) lines.push(`  ${"".padEnd(16)} ${ev}`);
     if (v.counterexample) lines.push(`  ${"".padEnd(16)} Example: ${v.counterexample}`);
+    const probe = probeLine(r);
+    if (probe) lines.push(`  ${"".padEnd(16)} ${probe}`);
     lines.push("");
   }
   const holds = input.results.filter((r) => r.verdict?.verdict === "holds").length;
@@ -54,7 +76,15 @@ export function renderCard(input: CardInput): string {
     lines.push(`  Not decided: #${r.belief.id} ${r.belief.text} (${r.error ?? r.skipped ?? "the model couldn't tell"})`);
   }
   if (items.length > 0) {
-    lines.push("", "  bd accept <id>   you no longer hold this belief: remove it", "  bd ack           close the card: what you know now becomes the new checkpoint");
+    lines.push(
+      "",
+      "  bd fix <id>      write a repair prompt for your agent (--run starts Claude Code on it)",
+      "  bd probe <id>    run the belief's probe test on the code as it is now",
+      "  bd pin <id>      save the probe as a real test in your repo",
+      "  bd accept <id>   you no longer hold this belief: remove it",
+      "  bd ack           close the card: what you know now becomes the new checkpoint",
+      "  bd dashboard     see the card in your browser",
+    );
   }
   return lines.join("\n");
 }

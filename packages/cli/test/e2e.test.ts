@@ -109,7 +109,7 @@ describe("bd end to end on the toy canteen app", () => {
 
     const provider = fakeProvider({ "Students can only see their own orders": "broken" });
     const store = BeliefStore.open(repo);
-    const result = await runCheck(repo, store, { provider });
+    const result = await runCheck(repo, store, { provider, probes: false });
     const byText = Object.fromEntries(result.results.map((r) => [r.belief.text, r]));
     expect(byText["Students can only see their own orders"]!.verdict?.verdict).toBe("broken");
     // Location belief: rateLimit.ts untouched, so it's not even sent anywhere.
@@ -117,7 +117,7 @@ describe("bd end to end on the toy canteen app", () => {
     expect(provider.calls.filter((c) => c === "judge")).toHaveLength(2);
 
     // Same code again: answered from the cache, no new model calls.
-    await runCheck(repo, store, { provider });
+    await runCheck(repo, store, { provider, probes: false });
     expect(provider.calls.filter((c) => c === "judge")).toHaveLength(2);
     store.close();
 

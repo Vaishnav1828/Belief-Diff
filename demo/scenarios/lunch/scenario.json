@@ -1,0 +1,9 @@
+{
+  "title": "Lunch: three agent tasks while you were away",
+  "prompts": [
+    "Make the orders page faster, it's slow at the lunch rush.",
+    "Let ops raise the open-order limit during exam week without a deploy.",
+    "Tidy up: pricing belongs with the other services, and dedupe the menu SQL."
+  ],
+  "delete": ["src/lib/pricing.js"]
+}

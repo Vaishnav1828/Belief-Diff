@@ -1,0 +1,20 @@
+{
+  "name": "campus-canteen",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A small campus canteen ordering app: students order food, admins run the kitchen. The Belief Diff demo target.",
+  "type": "module",
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/server.js",
+    "test": "vitest run"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "dependencies": {
+    "express": "^5.3.0"
+  },
+  "devDependencies": {
+    "vitest": "^5.1.2"
+  }
+}

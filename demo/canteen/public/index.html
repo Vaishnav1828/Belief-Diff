@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Campus canteen</title>
+    <style>
+      body { font-family: system-ui, sans-serif; max-width: 640px; margin: 40px auto; padding: 0 16px; color: #1f2937; }
+      h1 { margin-bottom: 4px; }
+      .muted { color: #6b7280; }
+      li { margin: 6px 0; }
+      button { font: inherit; padding: 4px 10px; cursor: pointer; }
+      input { font: inherit; padding: 4px 8px; }
+      .sold { color: #9ca3af; text-decoration: line-through; }
+    </style>
+  </head>
+  <body>
+    <h1>Campus canteen</h1>
+    <p class="muted">Order ahead, skip the queue.</p>
+    <form id="login">
+      <input id="email" value="asha@campus.edu" size="22" />
+      <input id="password" type="password" value="canteen123" size="12" />
+      <button>Log in</button>
+    </form>
+    <p id="who" class="muted"></p>
+    <h2>Menu</h2>
+    <ul id="menu"></ul>
+    <h2>My orders</h2>
+    <ul id="orders"><li class="muted">Log in to see your orders.</li></ul>
+    <script type="module">
+      let token;
+      const rupees = (p) => `₹${(p / 100).toFixed(2)}`;
+      const api = (path, opts = {}) =>
+        fetch(path, { ...opts, headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) } }).then((r) => r.json());
+
+      async function render() {
+        const menu = await api("/api/menu");
+        document.querySelector("#menu").innerHTML = menu
+          .map((m) => `<li class="${m.sold_out ? "sold" : ""}">${m.name} · ${rupees(m.price_paise)} ${m.sold_out || !token ? "" : `<button data-id="${m.id}">Order</button>`}</li>`)
+          .join("");
+        if (!token) return;
+        const orders = await api("/api/orders");
+        document.querySelector("#orders").innerHTML =
+          orders.map((o) => `<li>#${o.id} · ${o.items.map((i) => `${i.quantity}× ${i.name}`).join(", ")} · ${rupees(o.total_paise)} · <b>${o.status}</b></li>`).join("") ||
+          `<li class="muted">No orders yet.</li>`;
+      }
+
+      document.querySelector("#login").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const res = await api("/api/login", { method: "POST", body: JSON.stringify({ email: email.value, password: password.value }) });
+        if (!res.token) return alert(res.error);
+        token = res.token;
+        document.querySelector("#who").textContent = `Logged in as ${res.user.name}`;
+        render();
+      });
+
+      document.querySelector("#menu").addEventListener("click", async (e) => {
+        const id = e.target.dataset?.id;
+        if (!id) return;
+        const res = await api("/api/orders", { method: "POST", body: JSON.stringify({ items: [{ menuItemId: Number(id) }] }) });
+        if (res.error) alert(res.error);
+        render();
+      });
+
+      render();
+    </script>
+  </body>
+</html>

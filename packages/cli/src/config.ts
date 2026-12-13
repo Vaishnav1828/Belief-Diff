@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { STORE_DIR, createProvider, type Provider, type ProviderName } from "@belief-diff/core";
+import { STORE_DIR, createProvider, type ProbeSettings, type Provider, type ProviderName } from "@belief-diff/core";
 
 /** Per-repository settings, kept next to the store in .belief-diff/config.json. */
 export interface Config {
@@ -8,6 +8,12 @@ export interface Config {
   model?: string;
   /** Most beliefs sent to the model in one check. Free Gemini keys allow about 20 calls a day per model. */
   maxJudged?: number;
+  /** Write probe tests for beliefs the judge says broke. Default true. */
+  probes?: boolean;
+  /** Most probes per check. Default 3. */
+  maxProbes?: number;
+  /** Where probes go and how they run, if the defaults don't fit the repo. */
+  probe?: ProbeSettings;
 }
 
 export function configPath(root: string): string {
