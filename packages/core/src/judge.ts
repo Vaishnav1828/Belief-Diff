@@ -27,7 +27,8 @@ export const Verdict = z.object({
    */
   counterexample: z.string().nullable(),
 });
-export type Verdict = z.infer<typeof Verdict>;
+/** `analysis` is only filled in by small local models (see VerdictWithAnalysis). */
+export type Verdict = z.infer<typeof Verdict> & { analysis?: string };
 
 export interface JudgeInput {
   belief: { text: string; kind: BeliefKind };
@@ -81,6 +82,31 @@ export function renderJudgePrompt(input: JudgeInput): string {
   return parts.join("\n");
 }
 
+/**
+ * Small local models do much better when they write their reasoning before
+ * the verdict, and they reach for "unknown" too often. These additions are
+ * only used for providers marked smallModel, so hosted-model results stay
+ * comparable.
+ */
+export const VerdictWithAnalysis = z.object({
+  /** Step-by-step working, written before the verdict. */
+  analysis: z.string(),
+  ...Verdict.shape,
+});
+
+const SMALL_MODEL_GUIDE = `
+
+Work in this order, and write your working in "analysis" before filling any other field:
+1. Restate the belief as a concrete condition the code must meet.
+2. Go through each changed part of the diff and say whether it affects that condition, and how.
+3. Check the places beliefs usually break silently: what a cache is keyed on, which router or middleware a route is mounted behind, unit conversions, a value stored before it is checked, query filters and schema constraints, new imports, and what gets logged.
+4. Then decide.
+
+Rules for the verdict:
+- Use "unknown" only when the code the belief is about is not shown at all. If it is shown, decide "holds" or "broken".
+- A change that touches the same code but keeps the condition true is "holds".
+- If you can describe a concrete request or input that makes the belief false, it is "broken".`;
+
 export interface JudgeOptions {
   provider?: Provider;
   model?: string;
@@ -88,7 +114,17 @@ export interface JudgeOptions {
 }
 
 export async function judgeBelief(input: JudgeInput, opts: JudgeOptions = {}): Promise<Verdict> {
-  return (opts.provider ?? getProvider()).generate({
+  const provider = opts.provider ?? getProvider();
+  if (provider.smallModel) {
+    return provider.generate({
+      role: "judge",
+      system: SYSTEM + SMALL_MODEL_GUIDE,
+      user: renderJudgePrompt(input),
+      schema: VerdictWithAnalysis,
+      model: opts.model,
+    });
+  }
+  return provider.generate({
     role: "judge",
     system: SYSTEM,
     user: renderJudgePrompt(input),

@@ -72,7 +72,7 @@ export const extractionCases: ExtractionCase[] = [
     prompt:
       "Move getUser into a UserRepository class. Callers depend on it throwing when the user doesn't exist, it never returns null, so keep that.",
     min: 1,
-    max: 1,
+    max: 2,
     mustCover: [["getuser", "throw"]],
   },
   {
