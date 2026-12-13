@@ -94,13 +94,17 @@ export async function onStop({ root, input, provider }: HookContext): Promise<Ho
   }
   const store = BeliefStore.open(root);
   try {
+    const config = readConfig(root);
     const result = await runCheck(root, store, {
       provider: provider ?? providerFor(root),
-      maxJudged: readConfig(root).maxJudged,
+      maxJudged: config.maxJudged,
+      probes: config.probes,
+      maxProbes: config.maxProbes,
+      probeSettings: config.probe,
     });
     const items = cardItems(result.results);
     return items.length > 0
-      ? { systemMessage: `Belief Diff: ${headline(items.length, result.results.length)} Run \`bd card\` to see them.` }
+      ? { systemMessage: `Belief Diff: ${headline(items.length, result.results.length)} Run \`bd dashboard\` (or \`bd card\`) to see them.` }
       : undefined;
   } finally {
     store.close();
@@ -121,7 +125,7 @@ export async function onSessionStart({ root }: HookContext): Promise<HookOutput>
     return {
       systemMessage:
         `Belief Diff: ${headline(broken.length, active.length)} Worst: "${worst.text}" (${worst.status}).\n` +
-        "Run `bd card` for the evidence.",
+        "Run `bd dashboard` (or `bd card`) for the evidence.",
     };
   } finally {
     store.close();

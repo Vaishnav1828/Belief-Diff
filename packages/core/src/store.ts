@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Anchor, BeliefKind, BeliefSourceType, BeliefStatus, Criticality } from "./belief.js";
 import type { Verdict } from "./judge.js";
+import type { ProbeOutcome, ProbeRun } from "./probe.js";
 
 /**
  * Local belief store: one SQLite file per repository in .belief-diff/.
@@ -42,6 +43,22 @@ export interface StoredVerdict {
   verdict: Verdict;
   /** "static" or "judge". */
   source: string;
+  createdAt: string;
+}
+
+export interface StoredProbe {
+  id: number;
+  beliefId: number;
+  baselineSha: string;
+  currentSha: string;
+  path: string;
+  code: string;
+  checks: string;
+  outcome: ProbeOutcome;
+  before?: ProbeRun;
+  after?: ProbeRun;
+  attempts: number;
+  error?: string;
   createdAt: string;
 }
 
@@ -96,6 +113,23 @@ CREATE TABLE IF NOT EXISTS verdicts (
 );
 CREATE INDEX IF NOT EXISTS verdicts_lookup ON verdicts(belief_id, baseline_sha, current_sha);
 
+CREATE TABLE IF NOT EXISTS probes (
+  id INTEGER PRIMARY KEY,
+  belief_id INTEGER NOT NULL REFERENCES beliefs(id) ON DELETE CASCADE,
+  baseline_sha TEXT NOT NULL,
+  current_sha TEXT NOT NULL,
+  path TEXT NOT NULL,
+  code TEXT NOT NULL,
+  checks TEXT NOT NULL,
+  outcome TEXT NOT NULL,
+  before_run TEXT,
+  after_run TEXT,
+  attempts INTEGER NOT NULL DEFAULT 1,
+  error TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS probes_lookup ON probes(belief_id, baseline_sha, current_sha);
+
 CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -126,6 +160,24 @@ function toBelief(r: Row): StoredBelief {
     muted: Number(r.muted) === 1,
     createdAt: String(r.created_at),
     checkedAt: r.checked_at === null ? null : String(r.checked_at),
+  };
+}
+
+function toProbe(r: Row): StoredProbe {
+  return {
+    id: Number(r.id),
+    beliefId: Number(r.belief_id),
+    baselineSha: String(r.baseline_sha),
+    currentSha: String(r.current_sha),
+    path: String(r.path),
+    code: String(r.code),
+    checks: String(r.checks),
+    outcome: r.outcome as ProbeOutcome,
+    before: r.before_run ? (JSON.parse(String(r.before_run)) as ProbeRun) : undefined,
+    after: r.after_run ? (JSON.parse(String(r.after_run)) as ProbeRun) : undefined,
+    attempts: Number(r.attempts),
+    error: r.error === null ? undefined : String(r.error),
+    createdAt: String(r.created_at),
   };
 }
 
@@ -206,6 +258,11 @@ export class BeliefStore {
     return this.beliefs().filter((b) => !b.muted);
   }
 
+  /** Mark a belief as pinned by the developer (for example when its probe becomes a real test). */
+  markPinned(id: number, ref: string): void {
+    this.db.prepare("UPDATE beliefs SET source_type = 'pin', source_ref = ?, muted = 0 WHERE id = ?").run(ref, id);
+  }
+
   setMuted(id: number, muted: boolean): boolean {
     return this.db.prepare("UPDATE beliefs SET muted = ? WHERE id = ?").run(muted ? 1 : 0, id).changes > 0;
   }
@@ -233,6 +290,9 @@ export class BeliefStore {
    */
   setBaseline(sha: string): void {
     this.setMeta("baseline", sha);
+    // Verdicts from before this point belong to an older card, even if the code comes back to the same snapshot.
+    const { last } = this.db.prepare("SELECT COALESCE(MAX(id), 0) AS last FROM verdicts").get() as { last: number };
+    this.setMeta("verdict_floor", String(last));
   }
 
   baseline(): string | undefined {
@@ -273,13 +333,13 @@ export class BeliefStore {
   }
 
   /** A verdict already given for this exact belief and pair of snapshots, so checks are cached. */
-  cachedVerdict(beliefId: number, baselineSha: string, currentSha: string): Verdict | undefined {
+  cachedVerdict(beliefId: number, baselineSha: string, currentSha: string): { verdict: Verdict; source: string } | undefined {
     const row = this.db
       .prepare(
         "SELECT verdict, source FROM verdicts WHERE belief_id = ? AND baseline_sha = ? AND current_sha = ? ORDER BY id DESC LIMIT 1",
       )
       .get(beliefId, baselineSha, currentSha) as Row | undefined;
-    return row ? (JSON.parse(String(row.verdict)) as Verdict) : undefined;
+    return row ? { verdict: JSON.parse(String(row.verdict)) as Verdict, source: String(row.source) } : undefined;
   }
 
   /** The newest verdict per belief against the current baseline. */
@@ -287,10 +347,10 @@ export class BeliefStore {
     const rows = this.db
       .prepare(
         `SELECT v.* FROM verdicts v
-         JOIN (SELECT belief_id, MAX(id) AS id FROM verdicts WHERE baseline_sha = ? GROUP BY belief_id) last
+         JOIN (SELECT belief_id, MAX(id) AS id FROM verdicts WHERE baseline_sha = ? AND id > ? GROUP BY belief_id) last
            ON last.id = v.id`,
       )
-      .all(baselineSha) as Row[];
+      .all(baselineSha, Number(this.meta("verdict_floor") ?? 0)) as Row[];
     return rows.map((r) => ({
       id: Number(r.id),
       beliefId: Number(r.belief_id),
@@ -300,6 +360,59 @@ export class BeliefStore {
       source: String(r.source),
       createdAt: String(r.created_at),
     }));
+  }
+
+  // Probes
+
+  addProbe(p: Omit<StoredProbe, "id" | "createdAt">): StoredProbe {
+    const info = this.db
+      .prepare(
+        `INSERT INTO probes (belief_id, baseline_sha, current_sha, path, code, checks, outcome, before_run, after_run, attempts, error, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        p.beliefId,
+        p.baselineSha,
+        p.currentSha,
+        p.path,
+        p.code,
+        p.checks,
+        p.outcome,
+        p.before ? JSON.stringify(p.before) : null,
+        p.after ? JSON.stringify(p.after) : null,
+        p.attempts,
+        p.error ?? null,
+        this.now(),
+      );
+    return this.probe(Number(info.lastInsertRowid))!;
+  }
+
+  probe(id: number): StoredProbe | undefined {
+    const row = this.db.prepare("SELECT * FROM probes WHERE id = ?").get(id) as Row | undefined;
+    return row ? toProbe(row) : undefined;
+  }
+
+  /** The probe already run for this belief and pair of snapshots, so re-checks don't write a new one. */
+  cachedProbe(beliefId: number, baselineSha: string, currentSha: string): StoredProbe | undefined {
+    const row = this.db
+      .prepare("SELECT * FROM probes WHERE belief_id = ? AND baseline_sha = ? AND current_sha = ? ORDER BY id DESC LIMIT 1")
+      .get(beliefId, baselineSha, currentSha) as Row | undefined;
+    return row ? toProbe(row) : undefined;
+  }
+
+  /** The newest usable probe for a belief: one that passed on its checkpoint. */
+  latestProbe(beliefId: number): StoredProbe | undefined {
+    const row = this.db
+      .prepare("SELECT * FROM probes WHERE belief_id = ? AND outcome IN ('proven', 'not_reproduced') ORDER BY id DESC LIMIT 1")
+      .get(beliefId) as Row | undefined;
+    return row ? toProbe(row) : undefined;
+  }
+
+  /** Record a later run of a stored probe (for example after a fix). */
+  updateProbeAfter(id: number, currentSha: string, after: ProbeRun): void {
+    this.db
+      .prepare("UPDATE probes SET current_sha = ?, after_run = ?, outcome = ? WHERE id = ?")
+      .run(currentSha, JSON.stringify(after), after.passed ? "not_reproduced" : "proven", id);
   }
 
   // Meta

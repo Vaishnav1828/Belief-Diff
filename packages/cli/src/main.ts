@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,11 +11,14 @@ import {
   pinBelief,
   repoRoot,
   runCheck,
+  failureLine,
   snapshot,
-  type BeliefResult,
+  storedResults,
   type ProviderName,
 } from "@belief-diff/core";
+import { acceptBelief, pinProbe, reprobe, startFixRun, writeFixPrompt } from "./actions.js";
 import { renderCard, renderList } from "./card.js";
+import { startDashboard } from "./server.js";
 import { providerFor, readConfig, writeConfig } from "./config.js";
 import { hookLogTail, readStdin, runHook } from "./hooks.js";
 import { installHooks, SETTINGS_FILE } from "./settings.js";
@@ -27,10 +31,19 @@ const HELP = `bd: Belief Diff, know what changed in what you know.
                        add a belief you hold (kinds: ${BeliefKind.options.join(", ")})
   bd list              show your beliefs and their status
   bd mute <id>         stop checking a belief (bd unmute <id> to undo)
-  bd check [--max N]   check beliefs against what changed since the checkpoint
+  bd check [--max N] [--no-probes]
+                       check beliefs against what changed since the checkpoint
   bd card              show the last check's results again, no model calls
-  bd accept <id>       you no longer hold a broken belief: remove it
+  bd dashboard [--port N]
+                       open the card in your browser, with Fix, Pin and Accept buttons
+
+  For a broken belief:
+  bd fix <id> [--run]  write a repair prompt for your agent; --run starts Claude Code on it
+  bd probe <id>        run the belief's probe test on the code as it is now (no model calls)
+  bd pin <id>          save the belief's probe test in your repo as a real test
+  bd accept <id>       you no longer hold the belief: remove it
   bd ack               close the card: the code as it is now becomes the checkpoint
+
   bd log               show recent hook activity
 
 Hooks (called by Claude Code): bd hook prompt|extract|stop|session-start`;
@@ -111,6 +124,15 @@ async function cmdPin(cwd: string, args: string[]): Promise<number> {
   const root = await rootOrExplain(cwd);
   const store = openStore(root);
   try {
+    if (/^#?\d+$/.test(text.trim())) {
+      // `bd pin 3`: keep belief 3's probe test as a real test.
+      const id = parseId(text.trim());
+      const { path, passing } = pinProbe(root, store, id);
+      out(`Pinned #${id} as a test: ${path}`);
+      if (passing === false) out("  It fails on the code right now. Fix the belief first: bd fix " + id);
+      out("  Commit it with your code so it guards every future change.");
+      return 0;
+    }
     const sha = await snapshot(root, "last-pin");
     const result = await pinBelief(root, store, sha, text, kind);
     if (result.added) {
@@ -153,9 +175,8 @@ async function cmdAccept(cwd: string, args: string[]): Promise<number> {
   const id = parseId(args[0]);
   const store = openStore(await rootOrExplain(cwd));
   try {
-    const b = store.belief(id);
-    if (!b || !store.removeBelief(id)) throw new Error(`No belief #${id}.`);
-    out(`Accepted: you no longer believe "${b.text}". Removed #${id}.`);
+    const text = acceptBelief(store, id);
+    out(`Accepted: you no longer believe "${text}". Removed #${id}.`);
   } finally {
     store.close();
   }
@@ -163,7 +184,7 @@ async function cmdAccept(cwd: string, args: string[]): Promise<number> {
 }
 
 async function cmdCheck(cwd: string, args: string[]): Promise<number> {
-  const { values } = parseArgs({ args, options: { max: { type: "string" } } });
+  const { values } = parseArgs({ args, options: { max: { type: "string" }, "no-probes": { type: "boolean" } } });
   const root = await rootOrExplain(cwd);
   const store = openStore(root);
   try {
@@ -174,11 +195,16 @@ async function cmdCheck(cwd: string, args: string[]): Promise<number> {
     }
     const provider = providerFor(root);
     out(`Checking ${total} beliefs with ${provider.name}/${provider.modelFor("judge")}...`);
+    const config = readConfig(root);
     const result = await runCheck(root, store, {
       provider,
-      maxJudged: values.max ? Number(values.max) : readConfig(root).maxJudged,
+      maxJudged: values.max ? Number(values.max) : config.maxJudged,
+      probes: values["no-probes"] ? false : config.probes,
+      maxProbes: config.maxProbes,
+      probeSettings: config.probe,
+      onProgress: out,
       onResult: (r) => {
-        if (r.verdict && r.source !== "cache") out(`  #${r.belief.id} ${r.verdict.verdict} (${r.source})`);
+        if (r.verdict && !r.cached) out(`  #${r.belief.id} ${r.verdict.verdict} (${r.source})`);
       },
     });
     out("");
@@ -193,24 +219,87 @@ async function cmdCard(cwd: string): Promise<number> {
   const root = await rootOrExplain(cwd);
   const store = openStore(root);
   try {
-    const baseline = store.baseline()!;
-    const verdicts = new Map(store.latestVerdicts(baseline).map((v) => [v.beliefId, v]));
-    const active = store.activeBeliefs();
-    const results: BeliefResult[] = active.map((belief) => {
-      const v = verdicts.get(belief.id);
-      return v
-        ? { belief, verdict: v.verdict, source: v.source === "static" ? "static" : "judge" }
-        : { belief, skipped: "not touched by the change" };
-    });
-    const latest = [...verdicts.values()].sort((a, b) => b.id - a.id)[0];
-    const changed = latest
-      ? (await git(root, ["diff", "--name-only", baseline, latest.currentSha])).split("\n").filter(Boolean).length
+    const { baseline, current, results } = storedResults(store);
+    const changed = current
+      ? (await git(root, ["diff", "--name-only", baseline, current])).split("\n").filter(Boolean).length
       : 0;
-    out(renderCard({ baseline, changedCount: changed, results, totalBeliefs: active.length }));
+    out(renderCard({ baseline, changedCount: changed, results, totalBeliefs: results.length }));
   } finally {
     store.close();
   }
   return 0;
+}
+
+async function cmdProbe(cwd: string, args: string[]): Promise<number> {
+  const id = parseId(args[0]);
+  const root = await rootOrExplain(cwd);
+  const store = openStore(root);
+  try {
+    out(`Running the probe test for #${id} on the code as it is now...`);
+    const { run, probe } = await reprobe(root, store, id);
+    if (run.passed) {
+      out(`PASS  #${id} holds again: ${probe.checks || probe.path}`);
+      out(`  Keep it as a real test: bd pin ${id}`);
+      return 0;
+    }
+    out(`FAIL  #${id} is still broken${failureLine(run.output) ? `: ${failureLine(run.output)}` : "."}`);
+    out("");
+    out(run.output);
+    return 1;
+  } finally {
+    store.close();
+  }
+}
+
+async function cmdFix(cwd: string, args: string[]): Promise<number> {
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { run: { type: "boolean" } } });
+  const id = parseId(positionals[0]);
+  const root = await rootOrExplain(cwd);
+  const store = openStore(root);
+  let path: string;
+  try {
+    const written = writeFixPrompt(root, store, id);
+    path = written.path;
+    if (!values.run) {
+      out(written.prompt);
+      out(`Saved to ${path}. Paste it into your agent, or run: bd fix ${id} --run`);
+      return 0;
+    }
+  } finally {
+    store.close();
+  }
+  out(`Starting Claude Code on ${path}...\n`);
+  const code = await startFixRun(root, path, (chunk) => process.stdout.write(chunk));
+  if (code !== 0) return code;
+  out(`\nDone. Check the fix with: bd probe ${id}`);
+  return 0;
+}
+
+async function cmdDashboard(cwd: string, args: string[]): Promise<number> {
+  const { values } = parseArgs({ args, options: { port: { type: "string" }, "no-open": { type: "boolean" } } });
+  const root = await rootOrExplain(cwd);
+  openStore(root).close();
+  const { url } = await startDashboard(root, { port: values.port ? Number(values.port) : undefined });
+  out(`Belief Diff dashboard: ${url}`);
+  out("Press Ctrl+C to stop.");
+  if (!values["no-open"]) openBrowser(url);
+  // Keep running until Ctrl+C.
+  await new Promise(() => undefined);
+  return 0;
+}
+
+function openBrowser(url: string): void {
+  const [cmd, args] =
+    process.platform === "win32"
+      ? ["cmd", ["/c", "start", "", url]]
+      : process.platform === "darwin"
+        ? ["open", [url]]
+        : ["xdg-open", [url]];
+  try {
+    spawn(cmd, args as string[], { stdio: "ignore", detached: true, windowsHide: true }).on("error", () => undefined).unref();
+  } catch {
+    // Opening a browser is a nicety; the URL is printed anyway.
+  }
 }
 
 async function cmdAck(cwd: string): Promise<number> {
@@ -249,6 +338,13 @@ export async function main(argv: string[], cwd = process.cwd()): Promise<number>
         return await cmdCheck(cwd, rest);
       case "card":
         return await cmdCard(cwd);
+      case "probe":
+        return await cmdProbe(cwd, rest);
+      case "fix":
+        return await cmdFix(cwd, rest);
+      case "dashboard":
+      case "ui":
+        return await cmdDashboard(cwd, rest);
       case "ack":
         return await cmdAck(cwd);
       case "log":

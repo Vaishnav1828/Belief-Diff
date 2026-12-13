@@ -2,9 +2,10 @@ import type { BeliefKind, BeliefStatus } from "./belief.js";
 import type { FileChange } from "./diff.js";
 import { changedFiles, readAt, snapshot, type ChangedFile } from "./git.js";
 import { judgeBelief, type Verdict } from "./judge.js";
+import { PROBE_KINDS, ProbeSandbox, proveBelief, type ProbeSettings } from "./probe.js";
 import { getProvider } from "./provider.js";
 import type { Provider } from "./providers/types.js";
-import type { BeliefStore, StoredBelief } from "./store.js";
+import type { BeliefStore, StoredBelief, StoredProbe } from "./store.js";
 
 /** Beliefs that can break from a change anywhere, not just in their anchor files. */
 const GLOBAL_KINDS: BeliefKind[] = ["access", "dependency", "data"];
@@ -14,13 +15,18 @@ const MAX_DIFF_CHARS = 80_000;
 const MAX_CONTEXT_FILES = 3;
 const MAX_CONTEXT_CHARS = 20_000;
 
-export type CheckSource = "static" | "judge" | "cache";
+/** Who settled the verdict: a static check, the model judge, or a probe test that proved it. */
+export type CheckSource = "static" | "judge" | "probe";
 
 export interface BeliefResult {
   belief: StoredBelief;
   /** Missing when the belief was skipped (not related to the change, or over the per-check limit). */
   verdict?: Verdict;
   source?: CheckSource;
+  /** The verdict came from an earlier check of the same code, with no new model calls. */
+  cached?: boolean;
+  /** The probe test written for this belief, if one was. */
+  probe?: StoredProbe;
   skipped?: string;
   error?: string;
 }
@@ -36,8 +42,15 @@ export interface CheckOptions {
   provider?: Provider;
   /** Most beliefs sent to the model in one check, highest criticality first. Free-tier keys have small daily quotas. */
   maxJudged?: number;
+  /** Write and run probe tests for access and behaviour beliefs the judge says broke. On by default. */
+  probes?: boolean;
+  /** Most probes written in one check. Each takes one or two model calls. */
+  maxProbes?: number;
+  probeSettings?: ProbeSettings;
   /** Called as each belief finishes, for progress output. */
   onResult?: (r: BeliefResult) => void;
+  /** Called before slow steps, for progress output. */
+  onProgress?: (message: string) => void;
 }
 
 function touches(belief: StoredBelief, changed: ChangedFile[]): ChangedFile[] {
@@ -144,56 +157,88 @@ export async function runCheck(cwd: string, store: BeliefStore, opts: CheckOptio
   const changed = await changedFiles(cwd, baseline, current);
   const changedPaths = new Set(changed.map((c) => c.path));
   const maxJudged = opts.maxJudged ?? 10;
+  const maxProbes = opts.probes === false ? 0 : (opts.maxProbes ?? 3);
   let judged = 0;
+  let probed = 0;
+  let sandbox: ProbeSandbox | undefined;
 
   const beliefs = store
     .activeBeliefs()
     .sort((a, b) => CRITICALITY_ORDER[a.criticality] - CRITICALITY_ORDER[b.criticality] || a.id - b.id);
 
   const results: BeliefResult[] = [];
-  const finish = (r: BeliefResult, status?: BeliefStatus) => {
+  const finish = (r: BeliefResult) => {
     if (r.verdict) {
-      store.setStatus(r.belief.id, status ?? r.verdict.verdict, current);
-      if (r.source !== "cache") store.addVerdict(r.belief.id, baseline, current, r.verdict, r.source);
+      store.setStatus(r.belief.id, r.verdict.verdict, current);
+      if (!r.cached) store.addVerdict(r.belief.id, baseline, current, r.verdict, r.source);
     }
     results.push(r);
     opts.onResult?.(r);
   };
 
-  for (const belief of beliefs) {
-    const { relevant, files } = triage(belief, changed);
-    if (!relevant) {
-      finish({ belief, skipped: "not touched by the change" });
-      continue;
-    }
-    const cached = store.cachedVerdict(belief.id, baseline, current);
-    if (cached) {
-      finish({ belief, verdict: cached, source: "cache" });
-      continue;
-    }
-    const fromStatic = await staticCheck(cwd, belief, changed, current);
-    if (fromStatic) {
-      finish({ belief, verdict: fromStatic, source: "static" });
-      continue;
-    }
-    if (judged >= maxJudged) {
-      finish({ belief, skipped: `over the limit of ${maxJudged} model checks per run` });
-      continue;
-    }
-    judged++;
-    try {
-      const verdict = await judgeBelief(
-        {
-          belief: { text: belief.text, kind: belief.kind },
-          changes: await buildChanges(cwd, baseline, current, files),
-          context: await buildContext(cwd, current, belief, changedPaths),
-        },
-        { provider: opts.provider ?? getProvider() },
+  try {
+    for (const belief of beliefs) {
+      const { relevant, files } = triage(belief, changed);
+      if (!relevant) {
+        finish({ belief, skipped: "not touched by the change" });
+        continue;
+      }
+      const cached = store.cachedVerdict(belief.id, baseline, current);
+      if (cached) {
+        finish({
+          belief,
+          verdict: cached.verdict,
+          source: cached.source as CheckSource,
+          cached: true,
+          probe: store.cachedProbe(belief.id, baseline, current),
+        });
+        continue;
+      }
+      const fromStatic = await staticCheck(cwd, belief, changed, current);
+      if (fromStatic) {
+        finish({ belief, verdict: fromStatic, source: "static" });
+        continue;
+      }
+      if (judged >= maxJudged) {
+        finish({ belief, skipped: `over the limit of ${maxJudged} model checks per run` });
+        continue;
+      }
+      judged++;
+      const provider = opts.provider ?? getProvider();
+      let verdict: Verdict;
+      const changes = await buildChanges(cwd, baseline, current, files);
+      const context = await buildContext(cwd, current, belief, changedPaths);
+      try {
+        verdict = await judgeBelief({ belief: { text: belief.text, kind: belief.kind }, changes, context }, { provider });
+      } catch (err) {
+        finish({ belief, error: (err as Error).message });
+        continue;
+      }
+      const wantsProbe =
+        (verdict.verdict === "broken" || verdict.verdict === "weakened") &&
+        PROBE_KINDS.includes(belief.kind) &&
+        probed < maxProbes;
+      if (!wantsProbe) {
+        finish({ belief, verdict, source: "judge" });
+        continue;
+      }
+      probed++;
+      opts.onProgress?.(`  #${belief.id} writing a probe test and running it before and after...`);
+      sandbox ??= new ProbeSandbox(cwd);
+      const result = await proveBelief(
+        cwd,
+        { belief, verdict, baseline, current, changes, context },
+        { provider, settings: opts.probeSettings, sandbox },
       );
-      finish({ belief, verdict, source: "judge" });
-    } catch (err) {
-      finish({ belief, error: (err as Error).message });
+      const probe = store.addProbe({ beliefId: belief.id, baselineSha: baseline, currentSha: current, ...result });
+      if (result.outcome === "proven") {
+        finish({ belief, verdict: { ...verdict, verdict: "broken" }, source: "probe", probe });
+      } else {
+        finish({ belief, verdict, source: "judge", probe });
+      }
     }
+  } finally {
+    await sandbox?.dispose();
   }
   return { baseline, current, changed, results };
 }
@@ -205,4 +250,23 @@ export function cardItems(results: BeliefResult[]): BeliefResult[] {
   return results
     .filter((r) => r.verdict && (r.verdict.verdict === "broken" || r.verdict.verdict === "weakened"))
     .sort((a, b) => rank(a) - rank(b));
+}
+
+/**
+ * The last check's results, rebuilt from the store with no model calls: the
+ * newest verdict per belief against the current baseline, with its probe.
+ */
+export function storedResults(store: BeliefStore): { baseline: string; current?: string; results: BeliefResult[] } {
+  const baseline = store.baseline();
+  if (!baseline) throw new Error("No baseline checkpoint yet. Run `bd init` first.");
+  const verdicts = new Map(store.latestVerdicts(baseline).map((v) => [v.beliefId, v]));
+  const latest = [...verdicts.values()].sort((a, b) => b.id - a.id)[0];
+  const results: BeliefResult[] = store.activeBeliefs().map((belief) => {
+    const v = verdicts.get(belief.id);
+    if (!v) return { belief, skipped: "not touched by the change" };
+    const last = store.latestProbe(belief.id);
+    const probe = store.cachedProbe(belief.id, baseline, v.currentSha) ?? (last?.baselineSha === baseline ? last : undefined);
+    return { belief, verdict: v.verdict, source: v.source as CheckSource, cached: true, probe };
+  });
+  return { baseline, current: latest?.currentSha, results };
 }

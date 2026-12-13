@@ -1,0 +1,21 @@
+{
+  "name": "@belief-diff/dashboard",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The Belief Diff card in the browser. Served by `bd dashboard`.",
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite",
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "vite": "^8.4.2"
+  }
+}
