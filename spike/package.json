@@ -1,0 +1,13 @@
+{
+  "name": "spike",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "prestart": "tsc -b ../packages/core",
+    "start": "tsx src/run.ts"
+  },
+  "dependencies": {
+    "@belief-diff/core": "0.1.0"
+  }
+}
