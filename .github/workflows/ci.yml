@@ -38,4 +38,4 @@ jobs:
           npm ci
           npm test
       - name: Benchmark fixtures (oracle tests, no model calls)
-        run: node demo/benchmark/run.mjs --check
+        run: node demo/benchmark/run.mjs --check --verbose

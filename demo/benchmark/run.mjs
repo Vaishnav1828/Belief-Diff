@@ -82,8 +82,15 @@ function runTests(dir) {
   const json = JSON.parse(readFileSync(report, "utf8"));
   const files = {};
   for (const r of json.testResults) {
-    const rel = r.name.slice(dir.length + 1).replace(/\\/g, "/");
-    files[rel] = { passed: r.status === "passed", failures: r.assertionResults.filter((a) => a.status !== "passed").map((a) => a.title) };
+    // Match on the tests/ suffix: on Windows the temp path Vitest reports can differ from ours
+    // (8.3 short names such as RUNNER~1, drive-letter case, slash direction).
+    const rel = /(?:^|\/)(tests\/.*)$/.exec(r.name.replace(/\\/g, "/"))?.[1] ?? r.name;
+    const failures = r.assertionResults
+      .filter((a) => a.status !== "passed")
+      .map((a) => `${a.title}: ${(a.failureMessages ?? []).join(" ").split("\n")[0]}`);
+    // A file that fails to load has no assertion results, only a message.
+    if (r.status !== "passed" && failures.length === 0) failures.push(String(r.message ?? "failed to run").split("\n")[0]);
+    files[rel] = { passed: r.status === "passed", failures };
   }
   return files;
 }
@@ -112,6 +119,9 @@ function check() {
           (ok ? "" : `\n       expected ${expected.join(",") || "no oracle"} to fail, got ${failedOracles.join(",") || "none"}`) +
           (ownFailed ? "   (the app's own tests fail)" : ""),
       );
+      if (!ok && flag("--verbose")) {
+        for (const [f, r] of Object.entries(files)) if (!r.passed) console.log(`       ${f}: ${r.failures.join(" | ").slice(0, 300)}`);
+      }
     } finally {
       removeCopy(dir);
     }
