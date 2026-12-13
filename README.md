@@ -21,7 +21,7 @@ Systems & Dev Tools. Work on this project started on 12 Dec 2026.
 
 | Stage | State |
 |---|---|
-| Gate 1 spike: can the judge tell a broken belief from a harmless change? | Built, needs a run with a Gemini or Claude key |
+| Gate 1 spike: can the judge tell a broken belief from a harmless change? | **Passed: 20/20** on Gemini 4 Hydrogen, no false alarms; extractor 9/10 |
 | Capture: Claude Code hooks, extractor, SQLite store, `bd pin` | Not started |
 | Verification ladder: triage, static checks, judge, probe tests | Judge done (in `packages/core`) |
 | Dashboard card, Fix and Pin actions | Not started |
@@ -122,6 +122,11 @@ just pattern-matches on "the diff touched auth" raises a false alarm.
 **Gate:** at least 16 of 20 verdicts right, counting a verdict as right when
 it raises an alarm (broken or weakened) exactly when it should. If it fails,
 narrow to access and behaviour beliefs and lean on probe tests.
+
+**Result (13 Dec 2026):** `gemini-4-hydrogen` judged all 20 pairs right
+(10 of 10 breaks caught, 0 false alarms on the 10 harmless twins).
+`gemini-3.8-flash` extracted the expected beliefs from 9 of 10 prompts; the
+miss turned the typo-fix prompt into a belief about the typo itself.
 
 The spike also runs the belief **extractor** on 10 sample prompts, two of
 which hold no belief at all ("clean up the codebase", "fix the typo"), to check
