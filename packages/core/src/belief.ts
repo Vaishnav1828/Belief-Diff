@@ -56,3 +56,19 @@ export function defaultCriticality(kind: BeliefKind, text: string): Criticality 
   }
   return "normal";
 }
+
+/**
+ * Best guess at a pinned belief's kind from its wording, so `bd pin` needs no
+ * model call. `--kind` overrides it.
+ */
+export function guessKind(text: string): BeliefKind {
+  const t = text.toLowerCase();
+  if (/\b(lives in|is in|are in|located in|defined in|kept in)\b/.test(t)) return "location";
+  if (/\b(unique|column|table|schema|not null|foreign key|primary key|migration)\b/.test(t)) return "data";
+  if (/\b(import|imports|library|package|dependency|axios|fetch|lodash|never use|we use)\b/.test(t)) return "dependency";
+  if (/\b(returns?|throws?|null|undefined|never returns|always returns)\b/.test(t)) return "contract";
+  if (/\b(only|can't|cannot|can not|admins?|permission|access|their own|logged[- ]in|authori[sz]ed)\b/.test(t)) {
+    return "access";
+  }
+  return "behaviour";
+}
