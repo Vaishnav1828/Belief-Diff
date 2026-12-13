@@ -45,7 +45,7 @@ const flag = (name) => process.argv.includes(name);
 /** Copy the app to a temp folder, with the app's installed node_modules linked in (a junction on Windows). */
 function workCopy() {
   if (!existsSync(join(CANTEEN, "node_modules", "vitest"))) {
-    throw new Error("The canteen app's packages aren't installed. Run: npm install --prefix demo/canteen");
+    throw new Error("The canteen app's packages aren't installed. In demo/canteen, run: npm ci");
   }
   const dir = mkdtempSync(join(tmpdir(), "bd-bench-"));
   cpSync(CANTEEN, dir, { recursive: true, filter: (src) => !src.startsWith(join(CANTEEN, "node_modules")) });

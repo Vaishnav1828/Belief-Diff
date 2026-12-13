@@ -34,12 +34,14 @@ Needs Node 22.13 or newer and Git. Every command goes on its own line, so
 they work the same in Windows PowerShell, macOS and Linux.
 
 ```
-npm install
+npm ci
 npm run build
 npm run spike:check
 npm test
 ```
 
+Use `npm ci`, not `npm install`: it installs exactly what
+`package-lock.json` says and never rewrites it, so `git pull` keeps working.
 `npm run build` compiles the packages and the dashboard, `spike:check`
 validates the spike fixtures with no API calls, and `npm test` runs the unit
 tests.
@@ -118,7 +120,7 @@ lunch, and one of them added a cache that serves one student's orders to
 everyone. The app's own tests still pass. Belief Diff proves the leak with a
 probe test, you fix it, and you pin the probe as a real test.
 
-From this repo, after `npm install` and `npm run build`:
+From this repo, after `npm ci` and `npm run build`:
 
 ```
 node demo/setup.mjs --provider gemini
@@ -129,7 +131,7 @@ node ../genhacks/packages/cli/dist/bd.js dashboard
 ```
 
 - `setup.mjs` copies `demo/canteen` to `../canteen-demo` (a sibling folder;
-  `--dir` to change it), runs `npm install`, makes it a git repo, runs
+  `--dir` to change it), runs `npm ci`, makes it a git repo, runs
   `bd init` and pins seven beliefs. Use `--provider ollama` for a free local
   model. Add `--force` to start over.
 - `scenario.mjs lunch` replays the three agents' changes, so every take is
@@ -165,9 +167,15 @@ oracle passes. The app's own test suite catches only 1 of the 15 breaks.
 Checking the fixtures needs no model:
 
 ```
-npm install --prefix demo/canteen
+cd demo/canteen
+npm ci
+cd ../..
 node demo/benchmark/run.mjs --check
 ```
+
+(Install the demo app's packages from inside its folder. `npm install
+--prefix demo/canteen` on Windows adds the whole repo to the demo app's
+`package.json` as a dependency, which then blocks `git pull`.)
 
 The benchmark itself runs Belief Diff on each change (10 pinned beliefs,
 probes on) and reports breaks caught, breaks proven by a probe, harmless
@@ -187,7 +195,7 @@ about 20 calls a day per model, so on Gemini run a few cases at a time with
 ## Using it on a repo
 
 ```
-npm install
+npm ci
 npm run build
 npm link -w belief-diff
 cd path/to/your/repo
