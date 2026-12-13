@@ -1,0 +1,15 @@
+{
+  "name": "belief-diff",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Know what changed in what you know: tracks your beliefs about a codebase while AI agents work on it.",
+  "type": "module",
+  "bin": { "bd": "dist/bd.js" },
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": { "build": "tsc -b" },
+  "engines": { "node": ">=22.13" },
+  "dependencies": {
+    "@belief-diff/core": "0.1.0"
+  }
+}

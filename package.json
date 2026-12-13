@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13"
   },
   "workspaces": [
     "packages/*",
@@ -14,7 +14,8 @@
     "typecheck": "tsc -b --pretty",
     "test": "vitest run",
     "spike": "npm run start -w spike --",
-    "spike:check": "npm run start -w spike -- --dry-run"
+    "spike:check": "npm run start -w spike -- --dry-run",
+    "bd": "npm run build --silent && node --disable-warning=ExperimentalWarning packages/cli/dist/bd.js"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",

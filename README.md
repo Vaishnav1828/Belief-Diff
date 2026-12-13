@@ -22,8 +22,8 @@ Systems & Dev Tools. Work on this project started on 12 Dec 2026.
 | Stage | State |
 |---|---|
 | Gate 1 spike: can the judge tell a broken belief from a harmless change? | **Passed: 20/20** on Gemini 4 Hydrogen, no false alarms; extractor 9/10 |
-| Capture: Claude Code hooks, extractor, SQLite store, `bd pin` | Not started |
-| Verification ladder: triage, static checks, judge, probe tests | Judge done (in `packages/core`) |
+| Capture: Claude Code hooks, extractor, SQLite store, `bd pin` | Done: `bd` CLI in `packages/cli` |
+| Verification ladder: triage, static checks, judge, probe tests | Triage by anchors, static location check, judge, cached verdicts. Probe tests not started |
 | Dashboard card, Fix and Pin actions | Not started |
 | Canteen demo app | Toy version in `spike/toy-repo` |
 | Benchmark: 30 seeded agent changes | Not started |
@@ -102,6 +102,53 @@ optimistic; the 30-change benchmark is the fair test. Without a GPU, a full run 
 It prints each verdict, the score against the gate and writes a full report to
 `spike/results/<timestamp>/report.md`. On Claude a full run costs well under a dollar; on Ollama or a Gemini free-tier key it costs nothing.
 
+## Using it on a repo
+
+```bash
+npm install && npm run build
+npm link -w belief-diff          # puts `bd` on your PATH (Windows too)
+
+cd path/to/your/repo             # any git repo
+bd init --provider gemini        # or ollama / anthropic
+bd pin "students can only see their own orders"
+bd pin "rate limiting lives in src/middleware/rateLimit.ts"
+```
+
+`bd init` creates `.belief-diff/` (the SQLite store and settings), saves the
+first checkpoint, and adds three Claude Code hooks to
+`.claude/settings.local.json`. Both are kept out of git through
+`.git/info/exclude`, so your repo's files don't change. After that you work
+as usual:
+
+- **Every prompt** you give Claude Code saves a checkpoint and, in the
+  background, the extractor turns it into zero to three beliefs. Nothing is
+  added to Claude's context.
+- **When Claude stops**, a background check compares the code to your
+  checkpoint: beliefs whose files didn't change are skipped, location beliefs
+  are settled without a model, and the rest go to the judge (at most 10 per
+  check, set `maxJudged` in `.belief-diff/config.json`). Verdicts are cached,
+  so checking the same code twice costs nothing.
+- **When you start the next session**, you get a two-line summary if
+  anything broke.
+
+| Command | What it does |
+|---|---|
+| `bd pin "<belief>" [--kind K]` | add a belief you hold; the kind is guessed, `--kind` overrides |
+| `bd list` | your beliefs, their status and the files they're anchored to |
+| `bd check` | run the check now |
+| `bd card` | show the last results again (no model calls) |
+| `bd accept <id>` | you no longer hold a broken belief: remove it |
+| `bd ack` | close the card: the code as it is now becomes the checkpoint |
+| `bd mute <id>` / `bd unmute <id>` | stop or resume checking a belief |
+| `bd log` | recent hook activity and errors |
+
+Verdicts from the model are labelled **LIKELY BROKEN**; static checks are
+labelled **BROKEN**. Probe tests that pass on the checkpoint and fail now
+will add **PROVEN BROKEN** in a later step.
+
+The store uses Node's built-in SQLite (`node:sqlite`, Node 22.13+), so
+there is nothing native to compile on Windows.
+
 ## The gate 1 spike
 
 `spike/toy-repo` is a small campus canteen app (Express + SQLite): students
@@ -155,7 +202,9 @@ it doesn't invent beliefs.
 ## Repository layout
 
 ```
-packages/core     belief schema, judge, extractor, scoring, model providers (Ollama, Gemini, Claude)
+packages/core     belief schema, judge, extractor, scoring, model providers (Ollama, Gemini, Claude),
+                  git checkpoints, SQLite store, anchors, the check
+packages/cli      the `bd` command and the Claude Code hook handlers
 spike/            gate 1 spike: toy repo, 20 belief/diff pairs, 10 prompts, runner
 ```
 
@@ -176,10 +225,11 @@ kept up to date as the project grows.
 - [@anthropic-ai/sdk](https://github.com/anthropics/anthropic-sdk-typescript): Claude API client
 - [Zod](https://zod.dev/): schemas for beliefs and structured model output
 - [jsdiff](https://github.com/kpdecker/jsdiff): unified diffs for the judge
-- [TypeScript](https://www.typescriptlang.org/), [Node.js](https://nodejs.org/) 22
+- [TypeScript](https://www.typescriptlang.org/), [Node.js](https://nodejs.org/) 22, including its built-in [`node:sqlite`](https://nodejs.org/api/sqlite.html) (SQLite)
+- [Git](https://git-scm.com/): checkpoints are git commits kept under `refs/belief-diff/`
 - [tsx](https://github.com/privatenumber/tsx): runs the spike
 - [Vitest](https://vitest.dev/): tests
 - [GitHub Actions](https://github.com/features/actions): CI
 
 **Planned** (added to the list above when they land): web-tree-sitter,
-simple-git, better-sqlite3, Express, React, Vite.
+Express, React, Vite.
