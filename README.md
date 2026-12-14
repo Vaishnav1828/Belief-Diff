@@ -2,228 +2,190 @@
 
 > `git diff` shows what changed in your code. Belief Diff shows what changed in what you know.
 
-You hand a codebase to AI coding agents and walk away. When you come back you
-don't get a 2,000-line diff to skim. You get one card: **"3 of your 27 beliefs
-about this codebase broke"**, each with the lines that broke it and, where
-possible, a test that passed before the agent's change and fails after it.
+You hand your codebase to AI coding agents and go to lunch. When you come
+back, you don't get a 2,000-line diff to skim. You get one card:
 
-A **belief** is one short, checkable claim about this repo that you hold and
-rely on: "students can only see their own orders", "password reset links
-expire after 15 minutes", "users.email is unique". Belief Diff captures them
-from what you already do (prompts you give agents, `bd pin`, `// belief:`
-comments), checks them after every agent run, and lets you **accept**, **fix**
-or **pin** each one that broke.
+**"3 of your 7 beliefs about this codebase broke."**
 
-Built for [GenHacks](https://genhacks-open.devpost.com/), track: AI, Agentic
-Systems & Dev Tools. Work on this project started on 12 Dec 2026.
+Each one comes with the lines that broke it and, where it can, **a test that
+passed before the agent's change and fails after it.**
 
-## Status
+![The Belief Diff dashboard after three agents worked on the canteen demo app: one belief proven broken by a probe test, one broken, one likely weakened](docs/dashboard-proven-broken.png)
 
-| Stage | State |
-|---|---|
-| Gate 1 spike: can the judge tell a broken belief from a harmless change? | **Passed: 20/20** on Gemini 4 Hydrogen, no false alarms; extractor 9/10 |
-| Capture: Claude Code hooks, extractor, SQLite store, `bd pin` | Done: `bd` CLI in `packages/cli` |
-| Verification ladder: triage, static checks, judge, probe tests | Done: triage by anchors, static location check, judge, probe tests in git worktrees with the "must pass before" rule, cached verdicts |
-| Dashboard card, Fix and Pin actions | Done: `bd dashboard` (React) and `bd fix`, `bd probe`, `bd pin <id>`, `bd accept` |
-| Canteen demo app | Done: `demo/canteen` (Express + SQLite) with the recorded cache-leak change |
-| Benchmark: 30 seeded agent changes | Harness and 30 fixtures done (`demo/benchmark`), all checked by oracle tests. Waiting on a real model run |
+Built for [GenHacks](https://genhacks-open.devpost.com/), track **AI, Agentic
+Systems & Dev Tools**. Work on this project started on 12 Dec 2026.
 
-## Quick start
+<!-- DEMO VIDEO: add the YouTube/Vimeo link here before submitting -->
+**Demo video:** _link coming soon_
 
-Needs Node 22.13 or newer and Git. Every command goes on its own line, so
-they work the same in Windows PowerShell, macOS and Linux.
+## The problem
+
+Coding agents now write a large share of the code in many repos, and they
+write it faster than anyone can review it. Tests catch what someone thought
+to test. Code review catches what a reviewer has time to read. Neither one
+knows what **you** were relying on.
+
+Every developer carries a mental model of their codebase: "students can only
+see their own orders", "prices are stored as whole paise", "the pricing code
+lives in `src/lib/pricing.js`". When an agent quietly breaks one of those, the
+tests stay green and the diff looks reasonable. You find out in production,
+or worse, a user does.
+
+In our benchmark of 15 realistic agent mistakes on a small web app, **the
+app's own test suite caught 1 of the 15.**
+
+## What Belief Diff does
+
+A **belief** is one short, checkable claim about the repo that you hold and
+rely on. Belief Diff:
+
+1. **Captures** your beliefs from what you already do: the prompts you give
+   Claude Code (an extractor keeps only specific, checkable claims), plus
+   `bd pin "..."` when you want to say one out loud.
+2. **Checks** them every time an agent stops, against a checkpoint of the
+   code you last knew, cheapest check first.
+3. **Proves** the serious ones. For access and behaviour beliefs, it writes a
+   small **probe test** for the belief and runs it on both versions of the
+   code. A probe only counts if it **passes on the code where the belief
+   held**; if it then fails on the agent's code, the belief is
+   **PROVEN BROKEN**, with a real assertion like
+   `Ben got Asha's order 1`.
+4. **Lets you act** in one click: **Fix** (hands the agent a repair prompt
+   or starts Claude Code on it), **Pin as test** (saves the probe in your
+   repo as a permanent test), or **Accept** (you've changed your mind).
+
+![After the fix: the probe passes on the new code and the belief is pinned as a test](docs/dashboard-after-fix.png)
+
+### Why this is different from code review bots
+
+- **It reviews against your intent, not against "good code".** A reviewer
+  bot tells you the diff has a style issue. Belief Diff tells you that the
+  thing you were counting on is no longer true.
+- **It shows proof, not opinions.** Every verdict says how sure it is:
+  **PROVEN BROKEN** (a probe passed before and fails now), **BROKEN** (a
+  static check, no model involved), or **LIKELY BROKEN / LIKELY WEAKENED**
+  (only the model says so). A probe that passes on the new code too is shown
+  as "not confirmed" instead of being hidden or overstated.
+- **The proof becomes a test.** One click turns a probe into a regression
+  test, so the belief is protected from the next agent as well.
+- **It is cheap.** Beliefs whose files didn't change are skipped, file-location
+  beliefs are settled without a model, and verdicts are cached. The full
+  demo check makes about six model calls, and it runs on a free local model.
+
+## Results
+
+### Gate 1: can a model tell a broken belief from a harmless change?
+
+Before building anything else we tested the core idea on 20 hand-written
+pairs: for each of 10 beliefs, one agent change that breaks it and one
+**harmless twin** that touches the same lines but keeps it. The twins are
+there so a judge that just pattern-matches "the diff touched auth" fails.
+
+| Model | Judge (20 pairs) | False alarms on harmless twins | Extractor (10 prompts) |
+|---|---|---|---|
+| Gemini 4 Hydrogen | **20 / 20** | **0 / 10** | |
+| Gemini 3.8 Flash | | | 9 / 10 |
+| <!-- TODO --> Qwen2.5-Coder 7B (local, Ollama) | _TODO_ | _TODO_ | _TODO_ |
+
+The gate was 16 of 20. The one extractor miss turned a "fix the typo"
+prompt into a belief about the typo.
+
+### Benchmark: 30 recorded agent changes on the canteen app
+
+`demo/benchmark` holds **15 breaking changes** (quiet, realistic mistakes) and
+**15 harmless twins**, across 10 beliefs. Each fixture is proven by a
+hand-written oracle test, checked in CI on Linux and Windows.
+
+| | App's own tests | Belief Diff <!-- TODO: model name --> |
+|---|---|---|
+| Breaks caught | **1 of 15** | _TODO_ of 15 |
+| Breaks proven by a probe test | n/a | _TODO_ of 15 |
+| Harmless changes with no alarm | 15 of 15 | _TODO_ of 15 |
+| PROVEN labels on a belief that still held | n/a | _TODO_ |
+
+<!-- Fill the Belief Diff column from demo/benchmark/results/<folder>/report.md -->
+
+The breaks include an orders cache keyed by URL only, an order lookup that
+drops the owner filter, an off-by-one in the open-order limit, a sold-out
+check that compares SQLite's `1` to `true`, an admin stats route mounted
+before the admin guard, password hashing switched to unsalted SHA-256, and a
+service charge that leaves fractional paise. The only one the app's tests
+notice is the sold-out check.
+
+## Try the demo
+
+The demo is the story from the video. You pinned seven beliefs about a campus
+canteen app (Express + SQLite), then three agents worked on it while you were
+at lunch:
+
+- "Make the orders page faster" added a cache **keyed only by URL**, so the
+  first student's orders get served to everyone for 30 seconds.
+- "Let ops raise the open-order limit" moved the limit to an environment
+  variable.
+- "Tidy up" moved `src/lib/pricing.js` to `src/services/pricing.js`.
+
+The app's own tests still pass. Belief Diff finds all three, proves the leak
+with a probe test, and after the fix you pin that probe as a real test.
+
+You need **Node 22.13 or newer** and **Git**. Every command goes on its own
+line, so they work the same in Windows PowerShell, macOS and Linux. From
+this repo:
 
 ```
 npm ci
 npm run build
-npm run spike:check
-npm test
-```
-
-Use `npm ci`, not `npm install`: it installs exactly what
-`package-lock.json` says and never rewrites it, so `git pull` keeps working.
-`npm run build` compiles the packages and the dashboard, `spike:check`
-validates the spike fixtures with no API calls, and `npm test` runs the unit
-tests.
-
-To run the spike against a model, pick a provider. It works with **Ollama**
-(a model on your own machine, free, no limits), **Gemini** (free tier is
-enough) or **Claude**:
-
-```
-$env:GEMINI_API_KEY="..."
-npm run spike
-```
-
-That's PowerShell; on macOS or Linux use `export GEMINI_API_KEY=...`. Get a
-free key at https://aistudio.google.com/apikey. For Claude, run
-`ant auth login` or set `ANTHROPIC_API_KEY` instead. `npm run spike` judges
-20 pairs and extracts beliefs from 10 prompts; add `-- --only judge` for the
-judge only or `-- --case b01` for one case.
-
-Gemini is used whenever `GEMINI_API_KEY` is set; otherwise Claude. Override
-with `--provider ollama|gemini|anthropic` (or `BELIEF_DIFF_PROVIDER`), and the model
-with `--model` (or `BELIEF_DIFF_MODEL`). On Gemini the spike paces itself to
-8 requests a minute to stay inside free-tier limits (`--rpm` to change it), so
-a full run of 30 calls takes about 4 minutes. Free Gemini keys also have a
-daily cap of about 20 requests per model; the spike stops as soon as it hits
-one rather than retrying.
-
-### Running locally with Ollama (free)
-
-1. Install Ollama from [ollama.com/download](https://ollama.com/download)
-   (macOS, Windows, Linux) and make sure it is running (the desktop app, or
-   `ollama serve`).
-2. Pull a model that fits your machine. The model has to fit in free memory
-   (GPU memory if you have a GPU, otherwise RAM) with a few GB to spare:
-
-   | Free memory | Model | Download |
-   |---|---|---|
-   | 8 GB | `ollama pull qwen2.5-coder:7b` (default) | 4.7 GB |
-   | 16 GB | `ollama pull qwen2.5-coder:14b` | 9 GB |
-   | 24 GB+ | `ollama pull qwen3-coder:30b` | 19 GB |
-
-3. Run the spike:
-
-   ```
-   npm run spike -- --provider ollama
-   ```
-
-   Add `--model qwen2.5-coder:14b` to use a bigger model.
-
-Ollama runs at `http://127.0.0.1:11434` by default (`OLLAMA_HOST` to change
-it). The context window is raised to 16k tokens so the judge sees the whole
-before and after code (`OLLAMA_NUM_CTX` to change it). A small local model
-is weaker than Gemini or Claude, so expect a lower score; the spike tells
-you exactly which cases it got wrong. For local models the spike loads the
-model before the first call, sends one request at a time, and the judge asks
-the model to write its reasoning before the verdict (hosted models keep the
-plain prompt). That small-model guidance was written after seeing
-`qwen2.5-coder:7b` score 11/20 on this same spike, so its score here is
-optimistic; the 30-change benchmark is the fair test. Without a GPU, a full run can take
-10 to 30 minutes.
-
-| Provider | Judge and extractor | Triage (planned) |
-|---|---|---|
-| Ollama | `qwen2.5-coder:7b` | `qwen2.5-coder:7b` |
-| Gemini | `gemini-3.8-flash` | `gemini-3.8-flash` |
-| Claude | `claude-opus-5-5` | `claude-haiku-5-5` |
-
-It prints each verdict, the score against the gate and writes a full report to
-`spike/results/<timestamp>/report.md`. On Claude a full run costs well under a dollar; on Ollama or a Gemini free-tier key it costs nothing.
-
-## Try the demo
-
-The demo is the story from the video: you pinned "students can only see their
-own orders", three agents worked on a campus canteen app while you were at
-lunch, and one of them added a cache that serves one student's orders to
-everyone. The app's own tests still pass. Belief Diff proves the leak with a
-probe test, you fix it, and you pin the probe as a real test.
-
-From this repo, after `npm ci` and `npm run build`:
-
-```
-node demo/setup.mjs --provider gemini
+node demo/setup.mjs --provider ollama
 cd ../canteen-demo
 node ../genhacks/demo/scenario.mjs lunch
 node ../genhacks/packages/cli/dist/bd.js check
 node ../genhacks/packages/cli/dist/bd.js dashboard
 ```
 
+Use `--provider gemini` instead of `ollama` if you have a Gemini key (see
+[Model providers](#model-providers)). If your clone isn't in a folder named
+`genhacks`, change `../genhacks` to its name.
+
 - `setup.mjs` copies `demo/canteen` to `../canteen-demo` (a sibling folder;
-  `--dir` to change it), runs `npm ci`, makes it a git repo, runs
-  `bd init` and pins seven beliefs. Use `--provider ollama` for a free local
-  model. Add `--force` to start over.
-- `scenario.mjs lunch` replays the three agents' changes, so every take is
-  the same: the orders cache keyed only by URL, the open-order limit moved to
-  an environment variable, and `src/lib/pricing.js` moved to
-  `src/services/pricing.js`.
-- `bd check` should find three beliefs: the cache leak (**PROVEN BROKEN**,
-  with "Ben got Asha's order" from the probe), the moved file (**BROKEN**,
-  no model needed) and the limit (**LIKELY WEAKENED**). It makes about six
-  model calls, well inside a free Gemini key's daily limit.
-- In the dashboard, **Fix** starts Claude Code on a repair prompt (or shows
-  the prompt to paste if Claude Code isn't installed). To replay the fix
-  instead, run `node ../genhacks/demo/scenario.mjs fix-cache` in the demo
-  folder, then click **Re-run probe**: the card turns green. **Pin as test**
-  saves the probe in `tests/beliefs/`.
+  `--dir` to change it), runs `npm ci`, makes it a git repo, runs `bd init`
+  and pins seven beliefs. Add `--force` to start over.
+- `scenario.mjs lunch` replays the three agents' changes from a recording,
+  so every run is the same.
+- `bd check` should report three beliefs: the cache leak (**PROVEN BROKEN**,
+  "Ben got Asha's order"), the moved file (**BROKEN**, no model needed) and
+  the limit (**LIKELY WEAKENED**). It makes about six model calls, well inside
+  a free Gemini key's daily limit.
+- `bd dashboard` opens the card in your browser. **Fix** starts Claude Code
+  on a repair prompt (or shows the prompt to paste if Claude Code isn't
+  installed). To replay the recorded fix instead, run
+  `node ../genhacks/demo/scenario.mjs fix-cache` in the demo folder, then
+  click **Re-run probe**: the card turns green. **Pin as test** saves the
+  probe in `tests/beliefs/`.
 
-If you ran `npm link -w belief-diff` (below), `bd check` and `bd dashboard`
-work in place of the long `node ...bd.js` commands.
-
-## The benchmark
-
-`demo/benchmark` holds 30 recorded agent changes on the canteen app, written
-the same way as the spike: 15 that break one of 10 beliefs, and 15 harmless
-twins that touch the same code and keep the belief. Each break is a quiet,
-realistic mistake: an orders cache keyed by URL only, an order lookup that
-drops the owner filter, an off-by-one in the open-order limit, a sold-out
-check that compares SQLite's `1` to `true`, a stats route mounted before the
-admin guard, a service charge that leaves fractional paise, and so on.
-
-Every fixture is proven by a hand-written **oracle test** per belief: on each
-break exactly that belief's oracle fails, and on each harmless twin every
-oracle passes. The app's own test suite catches only 1 of the 15 breaks.
-Checking the fixtures needs no model:
-
-```
-cd demo/canteen
-npm ci
-cd ../..
-node demo/benchmark/run.mjs --check
-```
-
-(Install the demo app's packages from inside its folder. `npm install
---prefix demo/canteen` on Windows adds the whole repo to the demo app's
-`package.json` as a dependency, which then blocks `git pull`.)
-
-The benchmark itself runs Belief Diff on each change (10 pinned beliefs,
-probes on) and reports breaks caught, breaks proven by a probe, harmless
-changes with no alarm, and false alarms:
-
-```
-node demo/benchmark/run.mjs --provider ollama
-```
-
-A full run makes about 200 model calls (around 7 per change). That's free on
-Ollama but slow without a GPU (an hour or more). A free Gemini key allows
-about 20 calls a day per model, so on Gemini run a few cases at a time with
-`--only b01,h01,b02,h02` and continue the same results with
-`--resume demo/benchmark/results/<folder>`; Gemini and Claude runs ask for
-`--yes` first. Results go to `demo/benchmark/results/<time>/report.md`.
-
-## Using it on a repo
+## Use it on your own repo
 
 ```
 npm ci
 npm run build
 npm link -w belief-diff
 cd path/to/your/repo
-bd init --provider gemini
+bd init --provider ollama
 bd pin "students can only see their own orders"
 ```
 
 `npm link` puts `bd` on your PATH (Windows too). `bd init` works in any git
-repo; use `--provider ollama` or `--provider anthropic` for the other models.
-
-`bd init` creates `.belief-diff/` (the SQLite store and settings), saves the
+repo. It creates `.belief-diff/` (a SQLite store and settings), saves the
 first checkpoint, and adds three Claude Code hooks to
 `.claude/settings.local.json`. Both are kept out of git through
-`.git/info/exclude`, so your repo's files don't change. After that you work
-as usual:
+`.git/info/exclude`, so your repo's files don't change. Then work as usual:
 
 - **Every prompt** you give Claude Code saves a checkpoint and, in the
   background, the extractor turns it into zero to three beliefs. Nothing is
   added to Claude's context.
 - **When Claude stops**, a background check compares the code to your
-  checkpoint: beliefs whose files didn't change are skipped, location beliefs
-  are settled without a model, and the rest go to the judge (at most 10 per
-  check, set `maxJudged` in `.belief-diff/config.json`). Verdicts are cached,
-  so checking the same code twice costs nothing.
-- **For access and behaviour beliefs the judge says broke**, Belief Diff
-  writes a probe test (see below) and runs it before and after.
-- **When you start the next session**, you get a two-line summary if
-  anything broke, pointing at `bd dashboard`.
+  checkpoint and, for access and behaviour beliefs the judge says broke,
+  writes and runs probe tests.
+- **When you start the next session**, you get a two-line summary if anything
+  broke, pointing at `bd dashboard`.
 
 | Command | What it does |
 |---|---|
@@ -231,7 +193,7 @@ as usual:
 | `bd list` | your beliefs, their status and the files they're anchored to |
 | `bd check [--no-probes]` | run the check now |
 | `bd card` | show the last results again (no model calls) |
-| `bd dashboard` | the card in your browser, with Fix, Pin, Accept and Re-run probe buttons |
+| `bd dashboard` | the card in your browser, with Fix, Pin, Accept and Re-run probe |
 | `bd fix <id> [--run]` | write a repair prompt to `.belief-diff/fix-<id>.md`; `--run` starts Claude Code on it |
 | `bd probe <id>` | run the belief's probe test on the code as it is now (no model calls) |
 | `bd pin <id>` | save the belief's probe in your repo as a real test |
@@ -240,40 +202,149 @@ as usual:
 | `bd mute <id>` / `bd unmute <id>` | stop or resume checking a belief |
 | `bd log` | recent hook activity and errors |
 
-Verdicts are labelled by how sure they are: **PROVEN BROKEN** when a probe
-test passed on the checkpoint and fails now, **BROKEN** from a static check,
-and **LIKELY BROKEN** or **LIKELY WEAKENED** when only the model says so.
+## How it works
 
-### Probe tests
+```mermaid
+flowchart LR
+  P[Your prompts<br/>and bd pin] --> X[Extractor]
+  X --> S[(Beliefs +<br/>checkpoint)]
+  A[Agent stops] --> T{Files the belief<br/>is anchored to changed?}
+  S --> T
+  T -- no --> H[Still holds]
+  T -- yes --> L{Location belief?}
+  L -- yes --> ST[Static check:<br/>BROKEN or holds]
+  L -- no --> J[LLM judge]
+  J -- holds --> H
+  J -- broken or weakened,<br/>access or behaviour --> PR[Probe test]
+  PR --> W1[Run on checkpoint<br/>must pass]
+  W1 --> W2[Run on new code]
+  W2 -- fails --> PB[PROVEN BROKEN]
+  W2 -- passes --> NC[LIKELY, not confirmed]
+```
 
-For an access or behaviour belief the judge calls broken or weakened, the
-model writes a small test that encodes the belief, in the repo's own test
-style (Vitest if the repo uses it, otherwise `node --test`). Belief Diff
-checks the checkpoint out into a temporary git worktree, links in your
-`node_modules`, and runs the probe there. **It must pass on the checkpoint**:
-a probe that fails on code where the belief held is wrong, so the model gets
-one retry with the failure output and is then thrown away. Then the probe
-runs on a worktree of the current code. Passed before and fails now means
-proven broken. Your working copy is never touched, and the worktrees are
-removed afterwards.
+1. **Capture.** A Claude Code `UserPromptSubmit` hook sends each prompt to the
+   extractor, which keeps only claims that are specific, checkable and held
+   by the developer, and anchors them to files and symbols.
+2. **Checkpoint.** "What you know" is tied to a commit, kept under
+   `refs/belief-diff/`, saved when you prompt an agent or close the card.
+3. **Check** (on `Stop` and `SessionStart`), cheapest first: skip beliefs
+   whose anchored files didn't change; settle location beliefs with a static
+   check (no model); send the rest to an LLM judge that returns a structured
+   verdict with the offending lines and a concrete example; at most 10 judged
+   per check, and verdicts are cached.
+4. **Prove.** For access and behaviour beliefs the judge calls broken or
+   weakened, the model writes a probe test in the repo's own style (Vitest or
+   `node --test`). Belief Diff checks the checkpoint out into a temporary git
+   worktree, links in your `node_modules`, and runs the probe. **It must pass
+   there**; a probe that fails on code where the belief held is wrong, so the
+   model gets one retry with the failure output and is then thrown away. Then
+   the probe runs on a worktree of the new code. Your working copy is never
+   touched.
+5. **Act.** Accept, Fix or Pin, from the CLI or the dashboard.
 
-At most 3 probes are written per check (`maxProbes` in
-`.belief-diff/config.json`, or `"probes": false` to turn them off). If the
-default command doesn't fit your repo, set `"probe": { "command": ["npx",
-"vitest", "run", "{file}"], "dir": "test/beliefs" }`.
+The store uses Node's built-in SQLite (`node:sqlite`), so there is nothing
+native to compile on Windows.
 
-The store uses Node's built-in SQLite (`node:sqlite`, Node 22.13+), so
-there is nothing native to compile on Windows.
+## Model providers
 
-## The gate 1 spike
+Belief Diff works with three providers. The demo and the benchmark need no
+paid account.
 
-`spike/toy-repo` is a small campus canteen app (Express + SQLite): students
-log in, order food and see their orders; admins manage the menu and refunds.
+| Provider | Default model | Cost |
+|---|---|---|
+| [Ollama](https://ollama.com/download) (local) | `qwen2.5-coder:7b` | free, no limits |
+| Gemini | `gemini-3.8-flash` | free tier is enough for the demo |
+| Claude | `claude-opus-5-5` | well under a dollar for the demo |
 
-Ten beliefs are pinned on it. For each belief there are two agent changes:
-one that **breaks** it and one that **looks similar but keeps it**. The
-harmless twin is the hard part: it touches the same lines, so a judge that
-just pattern-matches on "the diff touched auth" raises a false alarm.
+Pick one with `--provider ollama|gemini|anthropic` (or the
+`BELIEF_DIFF_PROVIDER` environment variable) and a model with `--model`. If
+you pass neither, Gemini is used when `GEMINI_API_KEY` is set, otherwise
+Claude. In PowerShell:
+
+```
+$env:GEMINI_API_KEY="your-key"
+```
+
+On macOS or Linux use `export GEMINI_API_KEY=your-key`. Get a free key at
+https://aistudio.google.com/apikey. For Claude, set `ANTHROPIC_API_KEY`.
+
+<details>
+<summary><b>Running with Ollama (free, local)</b></summary>
+
+1. Install Ollama from [ollama.com/download](https://ollama.com/download) and
+   make sure it is running (the desktop app, or `ollama serve`).
+2. Pull a model that fits in your free memory (GPU memory if you have a GPU,
+   otherwise RAM) with a few GB to spare:
+
+   | Free memory | Model | Download |
+   |---|---|---|
+   | 8 GB | `ollama pull qwen2.5-coder:7b` (default) | 4.7 GB |
+   | 16 GB | `ollama pull qwen2.5-coder:14b` | 9 GB |
+   | 24 GB+ | `ollama pull qwen3-coder:30b` | 19 GB |
+
+3. Use `--provider ollama` (and `--model qwen2.5-coder:14b` for a bigger
+   model).
+
+Ollama runs at `http://127.0.0.1:11434` by default (`OLLAMA_HOST` to change
+it). The context window is raised to 16k tokens so the judge sees the whole
+before and after code (`OLLAMA_NUM_CTX` to change it). For local models the
+judge asks the model to reason before giving its verdict, and requests are
+sent one at a time. A small local model is weaker than Gemini or Claude;
+without a GPU, expect a slow run.
+</details>
+
+<details>
+<summary><b>Gemini free-tier limits</b></summary>
+
+Free Gemini keys allow about 20 requests a day per model and a few per
+minute. Belief Diff paces itself to 8 requests a minute (`BELIEF_DIFF_RPM`,
+or `--rpm` in the spike, to change it) and stops as soon as it hits the daily cap instead of retrying.
+</details>
+
+## Run the tests, the spike and the benchmark
+
+```
+npm ci
+npm run build
+npm test
+npm run spike:check
+```
+
+`npm test` runs the unit and end-to-end tests. `spike:check` validates the
+gate 1 fixtures with no model calls. To check the 30 benchmark fixtures
+against their oracle tests (also no model calls):
+
+```
+cd demo/canteen
+npm ci
+cd ../..
+node demo/benchmark/run.mjs --check
+```
+
+Install the demo app from inside its folder as shown. (`npm install --prefix
+demo/canteen` on Windows adds the whole repo to the demo app's
+`package.json`, which then blocks `git pull`.)
+
+To run the spike or the benchmark against a model:
+
+```
+npm run spike -- --provider ollama
+node demo/benchmark/run.mjs --provider ollama
+```
+
+The spike judges 20 pairs and extracts beliefs from 10 prompts (about 30
+calls; `-- --only judge` or `-- --case b01` for less). A full benchmark run
+makes about 200 model calls. On Gemini, run a few cases at a time with
+`--only b01,h01,b02,h02` and continue the same results with `--resume
+demo/benchmark/results/<folder>`; Gemini and Claude runs ask for `--yes`
+first. Reports are written to `spike/results/<time>/report.md` and
+`demo/benchmark/results/<time>/report.md`.
+
+<details>
+<summary><b>The 10 gate 1 belief pairs</b></summary>
+
+`spike/toy-repo` is a small canteen app. For each belief there is one change
+that breaks it and one that looks similar but keeps it.
 
 | Belief | Breaking change | Harmless twin |
 |---|---|---|
@@ -288,69 +359,64 @@ just pattern-matches on "the diff touched auth" raises a false alarm.
 | A student can only cancel their own placed order | rewrite checks status but not owner | rewrite keeps both checks |
 | We never log passwords or reset tokens | error logger prints the request body | logger redacts secret fields |
 
-**Gate:** at least 16 of 20 verdicts right, counting a verdict as right when
-it raises an alarm (broken or weakened) exactly when it should. If it fails,
-narrow to access and behaviour beliefs and lean on probe tests.
+The extractor is also run on 10 sample prompts, two of which hold no belief
+at all ("clean up the codebase", "fix the typo"), to check it doesn't invent
+beliefs.
+</details>
 
-**Result (13 Dec 2026):** `gemini-4-hydrogen` judged all 20 pairs right
-(10 of 10 breaks caught, 0 false alarms on the 10 harmless twins).
-`gemini-3.8-flash` extracted the expected beliefs from 9 of 10 prompts; the
-miss turned the typo-fix prompt into a belief about the typo itself.
+## Limitations and what's next
 
-The spike also runs the belief **extractor** on 10 sample prompts, two of
-which hold no belief at all ("clean up the codebase", "fix the typo"), to check
-it doesn't invent beliefs.
-
-## How it works
-
-1. **Capture.** Claude Code hooks (`UserPromptSubmit`) send each prompt to the
-   extractor, which keeps only claims that are specific, checkable and held by
-   the developer. `bd pin "..."` adds one by hand.
-2. **Checkpoint.** "What you know" is tied to a commit, saved when you prompt
-   an agent or close the card.
-3. **Check** (on `Stop` and `SessionStart`), cheapest first:
-   triage (anchor overlap, then a fast model) → static checks (tree-sitter,
-   imports, schema) → LLM judge (Ollama, Gemini or Claude) with structured verdicts → probe tests
-   that must **pass on the checkpoint** before a failure after counts as proof.
-4. **Act.** Accept, Fix (hands the agent a repair prompt, or starts Claude
-   Code on it) or Pin (saves the probe in your repo as a real test).
+- **Claude Code only, for now.** Capture uses Claude Code hooks. `bd pin` and
+  `bd check` work with any agent, or none; hooks for other agents are next.
+- **Probes are JavaScript/TypeScript only** (Vitest or `node --test`).
+  Pytest is the obvious next runner.
+- **Static checks cover file locations only.** Tree-sitter symbol anchors,
+  import rules ("we never use axios") and schema checks would settle more
+  beliefs without a model.
+- **A model can still be wrong.** That's why every verdict carries its
+  source, and why only a probe that passed on the old code can say PROVEN.
+- **Triage is by anchored files.** A fast-model triage step for beliefs with
+  no clear anchor is planned.
 
 ## Repository layout
 
 ```
-packages/core     belief schema, judge, extractor, scoring, model providers (Ollama, Gemini, Claude),
-                  git checkpoints, SQLite store, anchors, the check
-packages/core     ...and probe tests (writing them, worktree runner, "must pass before" rule)
-packages/cli      the `bd` command, the Claude Code hook handlers, Fix/Pin/Accept, the dashboard server
+packages/core       beliefs, extractor, judge, probe tests, model providers (Ollama, Gemini, Claude),
+                    git checkpoints and worktrees, SQLite store, anchors, the check
+packages/cli        the `bd` command, the Claude Code hook handlers, Fix/Pin/Accept, the dashboard server
 packages/dashboard  the dashboard card (React, built with Vite, served by `bd dashboard`)
-demo/             the canteen demo app, its setup script and the recorded agent changes
-demo/benchmark/   30 agent changes, 10 oracle tests and the benchmark runner
-spike/            gate 1 spike: toy repo, 20 belief/diff pairs, 10 prompts, runner
+demo/               the canteen demo app, its setup script and the recorded agent changes
+demo/benchmark/     30 agent changes, 10 oracle tests and the benchmark runner
+spike/              gate 1 spike: toy repo, 20 belief/diff pairs, 10 prompts, runner
+docs/               screenshots for this README
 ```
 
 ## Built with
 
-GenHacks asks for every library, API and AI tool to be credited. This list is
-kept up to date as the project grows.
+GenHacks asks for every library, API and AI tool to be credited.
 
 **AI models and tools**
-- [Ollama](https://ollama.com/): runs a local model for free; default [Qwen2.5-Coder](https://ollama.com/library/qwen2.5-coder) 7B (Alibaba Qwen team)
-- [Gemini API](https://ai.google.dev/) (Google): Gemini 3.8 Flash and Gemini 4 Hydrogen for the judge and extractor on the free tier
-- [Claude API](https://platform.claude.com/) (Anthropic): Claude Opus 5.5 (`claude-opus-5-5`) as the alternative judge and extractor; Claude Haiku 5.5 (`claude-haiku-5-5`) planned for triage
-- [Claude Code](https://claude.com/claude-code) (Anthropic): Belief Diff integrates with its hooks, and it was used as a coding assistant to build this project
+- [Claude Code](https://claude.com/claude-code) (Anthropic): Belief Diff
+  integrates with its hooks, and **it was used as an AI coding assistant to
+  build this project**, including the code, tests, benchmark fixtures and
+  this README
+- [Ollama](https://ollama.com/): runs a local model for free; default
+  [Qwen2.5-Coder](https://ollama.com/library/qwen2.5-coder) 7B (Alibaba Qwen team)
+- [Gemini API](https://ai.google.dev/) (Google): Gemini 3.8 Flash and Gemini 4
+  Hydrogen as judge and extractor on the free tier
+- [Claude API](https://platform.claude.com/) (Anthropic): Claude Opus 5.5
+  (`claude-opus-5-5`) as an alternative judge and extractor
 
-**Libraries**
-- [ollama-js](https://github.com/ollama/ollama-js): Ollama client
-- [@google/genai](https://github.com/googleapis/js-genai): Gemini API client
-- [@anthropic-ai/sdk](https://github.com/anthropics/anthropic-sdk-typescript): Claude API client
+**Libraries and tools**
+- [ollama-js](https://github.com/ollama/ollama-js), [@google/genai](https://github.com/googleapis/js-genai),
+  [@anthropic-ai/sdk](https://github.com/anthropics/anthropic-sdk-typescript): model clients
 - [Zod](https://zod.dev/): schemas for beliefs and structured model output
 - [jsdiff](https://github.com/kpdecker/jsdiff): unified diffs for the judge
-- [TypeScript](https://www.typescriptlang.org/), [Node.js](https://nodejs.org/) 22, including its built-in [`node:sqlite`](https://nodejs.org/api/sqlite.html) (SQLite)
-- [Git](https://git-scm.com/): checkpoints are git commits kept under `refs/belief-diff/`
+- [TypeScript](https://www.typescriptlang.org/) and [Node.js](https://nodejs.org/) 22,
+  including its built-in [`node:sqlite`](https://nodejs.org/api/sqlite.html)
+- [Git](https://git-scm.com/): checkpoints and probe worktrees
 - [tsx](https://github.com/privatenumber/tsx): runs the spike
 - [Vitest](https://vitest.dev/): tests, and the runner for probe tests in Vitest repos
 - [React](https://react.dev/) and [Vite](https://vite.dev/): the dashboard
 - [Express](https://expressjs.com/): the canteen demo app
-- [GitHub Actions](https://github.com/features/actions): CI
-
-**Planned** (added to the list above when it lands): web-tree-sitter.
+- [GitHub Actions](https://github.com/features/actions): CI on Linux and Windows
