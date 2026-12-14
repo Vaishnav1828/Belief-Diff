@@ -259,3 +259,18 @@ describe("probes in the check ladder", () => {
     }
   });
 });
+
+describe("plain-text probe replies from small models", () => {
+  it("takes the longest fenced block and the CHECKS line", async () => {
+    const { parseProbeReply } = await import("../src/probe.js");
+    const out = parseProbeReply("Sure.\n```bash\nnpx vitest\n```\n```js\nimport { it } from 'vitest';\nit('works', () => {});\n```\nCHECKS: it works\n");
+    expect(out.code).toBe("import { it } from 'vitest';\nit('works', () => {});\n");
+    expect(out.checks).toBe("it works");
+  });
+
+  it("falls back to the test's title, and refuses a reply with no test", async () => {
+    const { parseProbeReply } = await import("../src/probe.js");
+    expect(parseProbeReply("```\ntest(\"ben only sees his own\", () => {});\n```").checks).toBe("ben only sees his own");
+    expect(() => parseProbeReply("I can't write that.")).toThrow(/no test/);
+  });
+});

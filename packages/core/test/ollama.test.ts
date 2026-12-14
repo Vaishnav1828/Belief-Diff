@@ -83,6 +83,20 @@ describe("Ollama provider", () => {
     expect(body.messages[1].content).toContain("-old line");
   });
 
+  it("writes plain text without a schema, capped so a looping reply stops", async () => {
+    let body: any;
+    const fakeFetch = (async (_u: unknown, init?: RequestInit) => {
+      body = JSON.parse(String(init?.body));
+      return ndjson("```js\ntest('x', () => {});\n```");
+    }) as typeof fetch;
+    const provider = ollamaProvider({ host: "http://localhost:11434", fetch: fakeFetch });
+    const out = await provider.generateText!({ role: "judge", system: "sys", user: "hi" });
+    expect(out).toContain("test('x'");
+    expect(body.format).toBeUndefined();
+    expect(body.options.num_predict).toBe(3000);
+    expect(body.messages[0].content).toBe("sys");
+  });
+
   it("warms the model up with an empty generate call", async () => {
     let url = "";
     let body: any;

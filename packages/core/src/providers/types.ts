@@ -26,6 +26,11 @@ export interface Provider {
    * worked examples for these; hosted models keep the plain prompts.
    */
   smallModel?: boolean;
+  /**
+   * Plain-text reply, no schema. Used for code from small local models, which
+   * write it far more reliably outside a JSON string.
+   */
+  generateText?(req: Omit<StructuredRequest<unknown>, "schema">): Promise<string>;
   /** Load the model ahead of the first real call, where that is slow. */
   warmUp?(role?: Role): Promise<void>;
 }

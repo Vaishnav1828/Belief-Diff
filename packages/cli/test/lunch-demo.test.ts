@@ -79,20 +79,26 @@ it("refuses a fourth open order", async () => {
  */
 function smallModel(mode: "lazy" | "leads"): Provider & { prompts: { system: string; user: string; schema: string[] }[] } {
   const prompts: { system: string; user: string; schema: string[] }[] = [];
+  let textCalls = 0;
   return {
     name: "ollama",
     smallModel: true,
     prompts,
     modelFor: () => "qwen2.5-coder:7b",
+    async generateText(req) {
+      prompts.push({ system: req.system, user: req.user, schema: [] });
+      // What qwen did on the real run: the first probe broke off in a loop.
+      if (mode === "lazy" && (textCalls++ === 0)) throw new Error("prediction aborted, token repeat limit reached");
+      const text = /<belief kind="[a-z]+">(.*)<\/belief>/.exec(req.user)?.[1] ?? "";
+      const helpers = /tests\/helpers\.js: import from "([^"]+)"/.exec(req.user)?.[1] ?? "./helpers.js";
+      const code = text.startsWith("Students") ? LEAK_PROBE(helpers) : LIMIT_PROBE(helpers);
+      return `Here is the probe test:\n\n\`\`\`javascript\n${code}\`\`\`\n\nCHECKS: a student never gets another student's orders.`;
+    },
     async generate<T>(req: StructuredRequest<T>): Promise<T> {
       const shape = (req.schema as unknown as { shape?: Record<string, unknown> }).shape ?? {};
       prompts.push({ system: req.system, user: req.user, schema: Object.keys(shape) });
       const text = /<belief kind="[a-z]+">(.*)<\/belief>/.exec(req.user)?.[1] ?? "";
-      if (req.system.startsWith("You write probe tests")) {
-        const helpers = /tests\/helpers\.js: import from "([^"]+)"/.exec(req.user)?.[1] ?? "./helpers.js";
-        const code = text.startsWith("Students") ? LEAK_PROBE(helpers) : LIMIT_PROBE(helpers);
-        return { code, checks: "t" } as T;
-      }
+      if (req.system.startsWith("You write probe tests")) throw new Error("small models write probes as plain text");
       const answer: Record<string, unknown> = {
         condition: text,
         what_changed: "A cache, an env var for the limit, a shared column list, and pricing moved.",
@@ -176,6 +182,9 @@ describe.skipIf(!installed)("the lunch demo when the small model says everything
     expect(byId(1).verdict?.reason).toContain("keyed by `req.originalUrl`");
     expect(byId(1).probe?.outcome).toBe("proven");
     expect(byId(1).probe?.after?.output).toContain("Ben got Asha's order");
+    // The first reply broke off (as qwen's did); the retry wrote the probe.
+    expect(byId(1).probe?.attempts).toBe(2);
+    expect(byId(1).probe?.checks).toBe("a student never gets another student's orders.");
     expect(run.card).toContain("PROVEN BROKEN");
   });
 
@@ -206,6 +215,9 @@ describe.skipIf(!installed)("the lunch demo when the small model says everything
     expect(probe.user).toContain('tests/helpers.js: import from "../helpers.js"');
     expect(probe.user).toContain("export async function startApp");
     expect(probe.user).toContain("req.originalUrl");
+    // Compact for small models: diffs, not whole numbered files.
+    expect(probe.user).not.toContain("<checkpoint>\n");
+    expect(probe.system).toContain("```js code block");
   });
 });
 

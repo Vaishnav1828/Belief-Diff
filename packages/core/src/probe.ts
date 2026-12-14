@@ -218,7 +218,7 @@ export interface ProbeInput {
   retry?: { code: string; output: string };
 }
 
-export function renderProbePrompt(input: ProbeInput): string {
+export function renderProbePrompt(input: ProbeInput, opts: { compact?: boolean } = {}): string {
   const parts: string[] = [];
   parts.push(`<belief kind="${input.belief.kind}">${input.belief.text}</belief>`);
   parts.push(`<reviewer_verdict verdict="${input.verdict.verdict}">${input.verdict.reason}</reviewer_verdict>`);
@@ -241,7 +241,9 @@ export function renderProbePrompt(input: ProbeInput): string {
   }
   for (const change of input.changes) {
     parts.push(`<changed_file path="${change.path}">`);
-    parts.push(change.before === null ? "<checkpoint>(file did not exist)</checkpoint>" : `<checkpoint>\n${numbered(change.before)}\n</checkpoint>`);
+    if (change.before === null) parts.push("<checkpoint>(file did not exist)</checkpoint>");
+    // Compact (small models): the diff alone, which keeps the prompt short enough for a 7B model to follow.
+    else if (!opts.compact) parts.push(`<checkpoint>\n${numbered(change.before)}\n</checkpoint>`);
     parts.push(`<diff>\n${unifiedDiff(change)}</diff>`);
     parts.push(`</changed_file>`);
   }
@@ -261,7 +263,34 @@ function stripFences(code: string): string {
   return (m ? m[1]! : code).trim() + "\n";
 }
 
+const SMALL_MODEL_REPLY = `
+
+Reply with the complete test file in one \`\`\`js code block, and nothing else in the block. After the block, write one line that starts with "CHECKS:" and says in plain words what the test asserts.`;
+
+/** The test file from a plain-text reply: the longest fenced block, or the whole reply if it has none. */
+export function parseProbeReply(reply: string): ProbeCode {
+  const blocks = [...reply.matchAll(/```[a-zA-Z]*[ \t]*\r?\n([\s\S]*?)```/g)].map((m) => m[1]!);
+  const code = blocks.sort((a, b) => b.length - a.length)[0] ?? reply;
+  if (!/\b(test|it)\s*\(/.test(code)) throw new Error("The model's reply had no test in it.");
+  const checks =
+    /^\s*CHECKS:\s*(.+)$/im.exec(reply)?.[1] ??
+    /\b(?:it|test)\s*\(\s*["'`]([^"'`]+)["'`]/.exec(code)?.[1] ??
+    "the belief";
+  return { code: code.trim() + "\n", checks: checks.trim() };
+}
+
 export async function writeProbe(input: ProbeInput, provider: Provider): Promise<ProbeCode> {
+  // Small local models write code far better as plain text than as an
+  // escaped JSON string: qwen2.5-coder:7b looped inside the JSON until
+  // Ollama aborted it ("token repeat limit reached").
+  if (provider.smallModel && provider.generateText) {
+    const reply = await provider.generateText({
+      role: "judge",
+      system: SYSTEM.replace(/\n- Return the complete file in "code", with no Markdown fences\.$/, "") + SMALL_MODEL_REPLY,
+      user: renderProbePrompt(input, { compact: true }),
+    });
+    return parseProbeReply(reply);
+  }
   const out = await provider.generate({
     role: "judge",
     system: SYSTEM,
@@ -430,16 +459,20 @@ export async function proveBelief(cwd: string, input: ProveInput, opts: ProveOpt
   const target = await probeTarget(cwd, input.baseline, input.belief, settings);
   const ownSandbox = !opts.sandbox;
   const sandbox = opts.sandbox ?? new ProbeSandbox(cwd);
-  const maxAttempts = opts.maxAttempts ?? 2;
+  // Small local models get one more try: their replies break off more often.
+  const maxAttempts = opts.maxAttempts ?? (opts.provider.smallModel ? 3 : 2);
   const pkg = await readAt(cwd, input.baseline, "package.json");
   const example = await exampleTest(cwd, input.baseline, target);
   let probe: ProbeCode | undefined;
   let before: ProbeRun | undefined;
   let attempts = 0;
   try {
+    let writeError: unknown;
     while (attempts < maxAttempts) {
       attempts++;
-      probe = await writeProbe(
+      let next: ProbeCode;
+      try {
+        next = await writeProbe(
         {
           belief: input.belief,
           verdict: input.verdict,
@@ -451,11 +484,17 @@ export async function proveBelief(cwd: string, input: ProveInput, opts: ProveOpt
           retry: probe && before ? { code: probe.code, output: before.output } : undefined,
         },
         opts.provider,
-      );
+        );
+      } catch (err) {
+        // A reply that broke off or had no test in it: try again, it costs one call.
+        writeError = err;
+        continue;
+      }
+      probe = next;
       before = await runProbeAt(sandbox, input.baseline, target, probe.code, settings);
       if (before.passed) break;
     }
-    if (!probe || !before) throw new Error("No probe was written.");
+    if (!probe || !before) throw writeError ?? new Error("No probe was written.");
     if (!before.passed) {
       return { outcome: "invalid", path: target.path, code: probe.code, checks: probe.checks, before, attempts };
     }

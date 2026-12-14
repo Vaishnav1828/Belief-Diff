@@ -26,6 +26,9 @@ export interface OllamaOptions {
   fetch?: typeof fetch;
 }
 
+/** A probe test is well under this; a reply that reaches it is looping. */
+const MAX_TEXT_TOKENS = 3000;
+
 /** Keep the model in memory between calls so only the first one pays the load time. */
 const KEEP_ALIVE = "30m";
 
@@ -64,22 +67,44 @@ export function ollamaProvider(opts: OllamaOptions = {}): Provider {
    * answer is ready, and on a slow laptop that can pass Node's 5-minute
    * headers timeout and look like a dropped connection.
    */
-  async function chatOnce<T>(req: StructuredRequest<T>, model: string): Promise<string> {
+  async function chatOnce(req: Omit<StructuredRequest<unknown>, "schema">, model: string, format?: object): Promise<string> {
     const stream = await client.chat({
       model,
       stream: true,
       keep_alive: KEEP_ALIVE,
-      // Ollama constrains decoding to this JSON Schema.
-      format: toPlainJsonSchema(req.schema) as object,
-      options: { temperature: 0, num_ctx: numCtx },
+      // With a schema, Ollama constrains decoding to it.
+      ...(format ? { format } : {}),
+      options: {
+        temperature: 0,
+        num_ctx: numCtx,
+        // Plain text (probe code) gets a cap so a model stuck in a loop stops instead of running for minutes.
+        ...(format ? {} : { num_predict: MAX_TEXT_TOKENS }),
+      },
       messages: [
-        { role: "system", content: `${req.system}\n\nAnswer with JSON only, matching the given schema.` },
+        {
+          role: "system",
+          content: format ? `${req.system}\n\nAnswer with JSON only, matching the given schema.` : req.system,
+        },
         { role: "user", content: req.user },
       ],
     });
     let content = "";
     for await (const part of stream) content += part.message.content;
     return content;
+  }
+
+  /** One retry for a dropped request (not for "not running" or "not pulled"). */
+  async function chat(req: Omit<StructuredRequest<unknown>, "schema">, model: string, format?: object): Promise<string> {
+    try {
+      return await chatOnce(req, model, format);
+    } catch (err) {
+      if (isConnectionRefused(err) || !isNetworkError(err)) throw explain(err, model);
+      try {
+        return await chatOnce(req, model, format);
+      } catch (retryErr) {
+        throw explain(retryErr, model);
+      }
+    }
   }
 
   return {
@@ -99,19 +124,12 @@ export function ollamaProvider(opts: OllamaOptions = {}): Provider {
 
     async generate<T>(req: StructuredRequest<T>): Promise<T> {
       const model = req.model ?? modelFor(req.role);
-      let content: string;
-      try {
-        content = await chatOnce(req, model);
-      } catch (err) {
-        // One retry for a dropped request (not for "not running" or "not pulled").
-        if (isConnectionRefused(err) || !isNetworkError(err)) throw explain(err, model);
-        try {
-          content = await chatOnce(req, model);
-        } catch (retryErr) {
-          throw explain(retryErr, model);
-        }
-      }
+      const content = await chat(req, model, toPlainJsonSchema(req.schema) as object);
       return req.schema.parse(JSON.parse(content));
+    },
+
+    async generateText(req) {
+      return chat(req, req.model ?? modelFor(req.role));
     },
   };
 }
