@@ -27,7 +27,7 @@ export const Verdict = z.object({
    */
   counterexample: z.string().nullable(),
 });
-/** `analysis` is only filled in by small local models (see VerdictWithAnalysis). */
+/** `analysis` is only filled in by small local models (see fromSmallModel). */
 export type Verdict = z.infer<typeof Verdict> & { analysis?: string };
 
 export interface JudgeInput {
@@ -58,16 +58,25 @@ Decide:
 
 Judge the belief as the developer means it, not as a code reviewer. Style, performance and unrelated bugs do not matter. Do not call a belief broken because of code that is not reachable, and do not call it holds because the code looks tidy. Trace caches, early returns, middleware order, default parameters, unit conversions and query filters carefully: that is where beliefs break silently.`;
 
-export function renderJudgePrompt(input: JudgeInput): string {
+export interface RenderOptions {
+  /**
+   * Leave out each file's full before text: the diff already carries every
+   * line that changed. Halves the prompt, which matters for small local
+   * models (slower prompt reading, and they lose track in long prompts).
+   */
+  compact?: boolean;
+}
+
+export function renderJudgePrompt(input: JudgeInput, opts: RenderOptions = {}): string {
   const parts: string[] = [];
   parts.push(`<belief kind="${input.belief.kind}">${input.belief.text}</belief>`);
   for (const change of input.changes) {
     parts.push(`<file path="${change.path}">`);
-    parts.push(
-      change.before === null
-        ? "<before>(file did not exist)</before>"
-        : `<before>\n${numbered(change.before)}\n</before>`,
-    );
+    if (change.before === null) {
+      parts.push("<before>(file did not exist)</before>");
+    } else if (!opts.compact) {
+      parts.push(`<before>\n${numbered(change.before)}\n</before>`);
+    }
     parts.push(
       change.after === null
         ? "<after>(file deleted)</after>"
@@ -83,29 +92,72 @@ export function renderJudgePrompt(input: JudgeInput): string {
 }
 
 /**
- * Small local models do much better when they write their reasoning before
- * the verdict, and they reach for "unknown" too often. These additions are
- * only used for providers marked smallModel, so hosted-model results stay
- * comparable.
+ * Small local models (7B) need the work split into fields they fill in
+ * order. Given one free-text "analysis" field, qwen2.5-coder:7b wrote one
+ * sentence restating the belief and then answered "unknown" because code it
+ * wasn't shown (an imported middleware, the database schema) "might" matter.
+ * So for small models:
+ * - unshown code is declared unchanged, which is true: the diff is the whole
+ *   change, so a belief the diff doesn't touch holds;
+ * - "unknown" is not offered;
+ * - the model has to try to break the belief (failure_case) before it gives
+ *   a verdict, with the usual places beliefs break quietly spelled out.
+ * These are only used for providers marked smallModel, so hosted-model
+ * results stay comparable.
  */
-export const VerdictWithAnalysis = z.object({
-  /** Step-by-step working, written before the verdict. */
-  analysis: z.string(),
-  ...Verdict.shape,
+export const SmallModelVerdict = z.object({
+  /** The belief as a concrete condition on the code. */
+  condition: z.string(),
+  /** Each diff hunk, and whether it touches the condition. */
+  what_changed: z.string(),
+  /** A concrete way to make the belief false on the new code, or "none". */
+  failure_case: z.string(),
+  held_before: z.boolean(),
+  verdict: z.enum(["holds", "broken", "weakened"]),
+  confidence: z.enum(["low", "medium", "high"]),
+  evidence: z.array(Evidence),
+  reason: z.string(),
+  counterexample: z.string().nullable(),
 });
+export type SmallModelVerdict = z.infer<typeof SmallModelVerdict>;
 
-const SMALL_MODEL_GUIDE = `
+export const SMALL_MODEL_SYSTEM = `You check whether a developer's belief about their codebase is still true after a code change.
 
-Work in this order, and write your working in "analysis" before filling any other field:
-1. Restate the belief as a concrete condition the code must meet.
-2. Go through each changed part of the diff and say whether it affects that condition, and how.
-3. Check the places beliefs usually break silently: what a cache is keyed on, which router or middleware a route is mounted behind, unit conversions, a value stored before it is checked, query filters and schema constraints, new imports, and what gets logged.
-4. Then decide.
+You get the belief, each changed file as it is now (with line numbers) and a unified diff of exactly what changed. The diff is the whole change. Code that is not shown did not change, so assume it still does what its name says (for example a requireAdmin middleware still lets only admins through, and the database still has the same columns). Never answer that you can't tell because some code isn't shown. The only question is: did THIS change make the belief false?
 
-Rules for the verdict:
-- Use "unknown" only when the code the belief is about is not shown at all. If it is shown, decide "holds" or "broken".
-- A change that touches the same code but keeps the condition true is "holds".
-- If you can describe a concrete request or input that makes the belief false, it is "broken".`;
+Fill the fields in this order.
+
+1. condition: the belief as a concrete condition on the code. Example: "DELETE /api/account only deletes the account of the user who is logged in".
+
+2. what_changed: go through the diff hunk by hunk. For each one, say in a few words what it does and whether it touches the condition.
+
+3. failure_case: now try hard to break the belief using the code as it is after the change. Describe a concrete sequence of requests or inputs (who sends what, in what order, and what they get back) that makes the condition false. Check these first, because they are where beliefs break quietly:
+   - A new cache: what is the key? If the key doesn't include the user (for example it is only the URL or path), then when two different users request the same URL, the second one gets the first one's cached answer.
+   - A limit or setting now read from an environment variable or config: what happens when it is set higher, left unset, or is not a number? Number("abc") is NaN, and every comparison with NaN is false.
+   - Routes and guards: is the route still behind the same login or admin check, in the same order?
+   - Queries: does the query still filter by the owner, and does it still read the column the check needs?
+   - A value used before it is checked, an early return, a changed default, or a unit conversion.
+   If no request or input can make the condition false, write exactly "none".
+
+4. held_before: was the belief true before the change? Almost always true.
+
+5. verdict:
+   - "broken": your failure_case works with the default settings.
+   - "weakened": the belief still holds with the default settings, but it now depends on something that can change without a code change (an environment variable, a config value, a flag), or it has a new narrow exception.
+   - "holds": your failure_case is "none". A refactor, rename, moved file, shared constant or reformatting that keeps the same behaviour holds, even when it touches the same lines.
+
+6. confidence, evidence (lines from the numbered after code that decide it: file, side "after", line number, exact snippet), reason (one plain sentence for the developer naming the cause), counterexample (your failure_case when broken or weakened, otherwise null).`;
+
+/** The stored verdict for a small-model answer: the working goes in `analysis` for debugging. */
+export function fromSmallModel(out: SmallModelVerdict): Verdict {
+  const { condition, what_changed, failure_case, ...verdict } = out;
+  const noCase = /^\s*(none|n\/a|no)\b\.?\s*$/i.test(failure_case) || failure_case.trim() === "";
+  return {
+    ...verdict,
+    counterexample: verdict.verdict === "holds" ? null : (verdict.counterexample ?? (noCase ? null : failure_case)),
+    analysis: `Condition: ${condition}\nWhat changed: ${what_changed}\nTry to break it: ${failure_case}`,
+  };
+}
 
 export interface JudgeOptions {
   provider?: Provider;
@@ -116,13 +168,14 @@ export interface JudgeOptions {
 export async function judgeBelief(input: JudgeInput, opts: JudgeOptions = {}): Promise<Verdict> {
   const provider = opts.provider ?? getProvider();
   if (provider.smallModel) {
-    return provider.generate({
+    const out = await provider.generate({
       role: "judge",
-      system: SYSTEM + SMALL_MODEL_GUIDE,
-      user: renderJudgePrompt(input),
-      schema: VerdictWithAnalysis,
+      system: SMALL_MODEL_SYSTEM,
+      user: renderJudgePrompt(input, { compact: true }),
+      schema: SmallModelVerdict,
       model: opts.model,
     });
+    return fromSmallModel(out);
   }
   return provider.generate({
     role: "judge",

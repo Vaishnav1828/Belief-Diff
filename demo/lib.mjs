@@ -8,13 +8,19 @@ export const REPO = resolve(DEMO, "..");
 export const BD = join(REPO, "packages", "cli", "dist", "bd.js");
 export const DEFAULT_DIR = resolve(REPO, "..", "canteen-demo");
 
-/** Run a command, print what runs, stop on failure. npm is a .cmd on Windows, so it needs a shell there. */
+/**
+ * Run a command, print what runs, stop on failure. npm is a .cmd on Windows,
+ * so it needs a shell there. Node warns (DEP0190) when a shell gets an args
+ * array, so on Windows npm gets one command line; our npm args are fixed
+ * words with no spaces or quotes.
+ */
 export function run(cmd, args, cwd, { quiet = false } = {}) {
   if (!quiet) console.log(`  > ${[cmd, ...args].join(" ")}`);
-  const res = spawnSync(cmd, args, {
+  const viaShell = process.platform === "win32" && cmd === "npm";
+  const res = spawnSync(viaShell ? [cmd, ...args].join(" ") : cmd, viaShell ? [] : args, {
     cwd,
     stdio: quiet ? "pipe" : "inherit",
-    shell: process.platform === "win32" && cmd === "npm",
+    shell: viaShell,
     windowsHide: true,
   });
   if (res.status !== 0) {

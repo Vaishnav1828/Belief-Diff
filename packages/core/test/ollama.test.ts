@@ -48,30 +48,39 @@ describe("Ollama provider", () => {
     expect(body.messages[0].role).toBe("system");
   });
 
-  it("asks a small model for its analysis first and gives it the extra guidance", async () => {
+  it("makes a small model fill condition, what changed and a failure case before the verdict", async () => {
     let body: any;
-    const verdict = {
-      analysis: "The cache key ignores the student.",
+    const answer = {
+      condition: "GET /api/orders only returns the logged-in student's orders.",
+      what_changed: "Adds a cache keyed by req.originalUrl around the orders query.",
+      failure_case: "Asha GETs /api/orders, then Ben GETs /api/orders within 30s and gets Asha's orders.",
       held_before: true,
       verdict: "broken",
       confidence: "high",
       evidence: [],
-      reason: "Cache keyed by URL only.",
-      counterexample: "Student A then student B.",
+      reason: "The orders cache is keyed by URL only.",
+      counterexample: null,
     };
     const fakeFetch = (async (_u: unknown, init?: RequestInit) => {
       body = JSON.parse(String(init?.body));
-      return ndjson(JSON.stringify(verdict));
+      return ndjson(JSON.stringify(answer));
     }) as typeof fetch;
     const provider = ollamaProvider({ host: "http://localhost:11434", fetch: fakeFetch });
     const out = await judgeBelief(
-      { belief: { text: "t", kind: "access" }, changes: [{ path: "a.ts", before: "a\n", after: "b\n" }] },
+      { belief: { text: "t", kind: "access" }, changes: [{ path: "a.ts", before: "old line\n", after: "b\n" }] },
       { provider },
     );
     expect(out.verdict).toBe("broken");
-    expect(out.analysis).toContain("cache key");
-    expect(Object.keys(body.format.properties)[0]).toBe("analysis");
-    expect(body.messages[0].content).toContain('Use "unknown" only when');
+    // The failure case becomes the counterexample the probe test starts from.
+    expect(out.counterexample).toContain("Ben GETs");
+    expect(out.analysis).toContain("Try to break it: Asha GETs");
+    expect(Object.keys(body.format.properties).slice(0, 3)).toEqual(["condition", "what_changed", "failure_case"]);
+    // "unknown" is not on offer for small models.
+    expect(body.format.properties.verdict.enum).toEqual(["holds", "broken", "weakened"]);
+    expect(body.messages[0].content).toContain("Code that is not shown did not change");
+    // Compact prompt: the diff carries the old lines, the full before text is left out.
+    expect(body.messages[1].content).not.toContain("<before>");
+    expect(body.messages[1].content).toContain("-old line");
   });
 
   it("warms the model up with an empty generate call", async () => {

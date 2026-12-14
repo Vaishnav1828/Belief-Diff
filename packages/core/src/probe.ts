@@ -119,16 +119,62 @@ export async function probeTarget(
   return { runner, path: `${dir}/belief-${belief.id}-${slug(belief.text)}${ext}` };
 }
 
+/** A file the example test imports, with the specifier the probe should use to import it. */
+export interface ProbeImport {
+  path: string;
+  /** Relative import from the probe's own folder, for example "../helpers.js". */
+  specifier: string;
+  /** Contents for test helpers, so the model can call them correctly. Left out for app code. */
+  content?: string;
+}
+
 /** An existing test in the repo, shown to the model so the probe matches the repo's style. */
-async function exampleTest(cwd: string, sha: string, exclude: string): Promise<{ path: string; content: string } | undefined> {
-  const files = (await listFiles(cwd, sha)).filter(
-    (f) => /\.(test|spec)\.[cm]?[jt]sx?$/.test(f) && !f.includes("node_modules/") && f !== exclude,
+async function exampleTest(
+  cwd: string,
+  sha: string,
+  target: ProbeTarget,
+): Promise<{ path: string; content: string; imports: ProbeImport[] } | undefined> {
+  const files = await listFiles(cwd, sha);
+  const tests = files.filter(
+    (f) => /\.(test|spec)\.[cm]?[jt]sx?$/.test(f) && !f.includes("node_modules/") && f !== target.path,
   );
   // Prefer a test that isn't itself a pinned probe.
-  const pick = files.find((f) => !f.includes("/beliefs/")) ?? files[0];
+  const pick = tests.find((f) => !f.includes("/beliefs/")) ?? tests[0];
   if (!pick) return undefined;
   const content = await readAt(cwd, sha, pick);
-  return content === null ? undefined : { path: pick, content: content.slice(0, 6000) };
+  if (content === null) return undefined;
+  return { path: pick, content: content.slice(0, 6000), imports: await probeImports(cwd, sha, pick, content, target, files) };
+}
+
+/**
+ * The example test's relative imports, re-pointed from the probe's folder.
+ * Small models copy the example's "./helpers.js" into a probe that lives one
+ * folder deeper; spelling out "../helpers.js" (and showing the helper) fixes
+ * most probes that failed on the checkpoint for a bad import.
+ */
+export async function probeImports(
+  cwd: string,
+  sha: string,
+  examplePath: string,
+  exampleContent: string,
+  target: ProbeTarget,
+  files: string[],
+): Promise<ProbeImport[]> {
+  const imports: ProbeImport[] = [];
+  const seen = new Set<string>();
+  const exampleDir = posix.dirname(examplePath);
+  const probeDir = posix.dirname(target.path);
+  for (const m of exampleContent.matchAll(/(?:from\s+|import\s*\(\s*|import\s+)["'](\.{1,2}\/[^"']+)["']/g)) {
+    const path = posix.normalize(posix.join(exampleDir, m[1]!));
+    if (seen.has(path) || !files.includes(path)) continue;
+    seen.add(path);
+    let specifier = posix.relative(probeDir, path);
+    if (!specifier.startsWith(".")) specifier = `./${specifier}`;
+    const isTestCode = path.startsWith(`${exampleDir}/`) || /(^|\/)(tests?|__tests__)\//.test(path);
+    const content = isTestCode ? ((await readAt(cwd, sha, path)) ?? undefined)?.slice(0, 6000) : undefined;
+    imports.push({ path, specifier, content });
+  }
+  return imports;
 }
 
 // Writing the probe
@@ -148,6 +194,7 @@ The test must pass when the belief is true and fail when it is false. It will be
 Rules:
 - Test the belief itself, not the diff. Write it so it would catch any change that breaks the belief, not only this one.
 - Follow the counterexample when there is one: set up the exact situation it describes (for example, two different users making requests one after the other against the same running app) and assert what the belief says should happen.
+- If test helpers are shown (<test_helper>), use them to start the app and log in, the way the existing test does, and import them with the path given in <imports_from_probe>.
 - Import the project's code with relative paths from the probe's own location. Use only Node built-ins and packages the project already depends on.
 - No network except localhost. If you start a server, listen on port 0 and close it at the end. Use in-memory or temporary databases and temp folders, never the developer's real data.
 - Keep it short: one to three test cases. Write assertion messages in plain words that say what went wrong, such as "student A got student B's order 42".
@@ -165,7 +212,7 @@ export interface ProbeInput {
   target: ProbeTarget;
   /** Unchanged files the code under test depends on. */
   context?: { path: string; content: string }[];
-  example?: { path: string; content: string };
+  example?: { path: string; content: string; imports?: ProbeImport[] };
   packageJson?: string;
   /** When a first attempt failed on the checkpoint: its code and output. */
   retry?: { code: string; output: string };
@@ -178,7 +225,20 @@ export function renderProbePrompt(input: ProbeInput): string {
   if (input.verdict.counterexample) parts.push(`<counterexample>${input.verdict.counterexample}</counterexample>`);
   parts.push(`<probe_file path="${input.target.path}">${RUNNER_NOTES[input.target.runner]}</probe_file>`);
   if (input.packageJson) parts.push(`<file path="package.json">\n${input.packageJson}\n</file>`);
-  if (input.example) parts.push(`<existing_test path="${input.example.path}">\n${input.example.content}\n</existing_test>`);
+  if (input.example) {
+    parts.push(`<existing_test path="${input.example.path}">\n${input.example.content}\n</existing_test>`);
+    const imports = input.example.imports ?? [];
+    if (imports.length > 0) {
+      parts.push(
+        `<imports_from_probe>\nThe probe lives in ${posix.dirname(input.target.path)}/, not next to the existing test, so import these with the paths given here:\n` +
+          imports.map((i) => `- ${i.path}: import from "${i.specifier}"`).join("\n") +
+          `\n</imports_from_probe>`,
+      );
+      for (const i of imports) {
+        if (i.content) parts.push(`<test_helper path="${i.path}" import_from_probe="${i.specifier}">\n${i.content}\n</test_helper>`);
+      }
+    }
+  }
   for (const change of input.changes) {
     parts.push(`<changed_file path="${change.path}">`);
     parts.push(change.before === null ? "<checkpoint>(file did not exist)</checkpoint>" : `<checkpoint>\n${numbered(change.before)}\n</checkpoint>`);
@@ -298,7 +358,8 @@ function exec(cmd: string, args: string[], cwd: string, shell: boolean, timeoutM
   return new Promise((resolve) => {
     let output = "";
     let timedOut = false;
-    const child = spawn(cmd, args, {
+    // A shell gets one command line: Node warns (DEP0190) when it gets an args array.
+    const child = spawn(shell ? [cmd, ...args].join(" ") : cmd, shell ? [] : args, {
       cwd,
       shell,
       windowsHide: true,
@@ -371,7 +432,7 @@ export async function proveBelief(cwd: string, input: ProveInput, opts: ProveOpt
   const sandbox = opts.sandbox ?? new ProbeSandbox(cwd);
   const maxAttempts = opts.maxAttempts ?? 2;
   const pkg = await readAt(cwd, input.baseline, "package.json");
-  const example = await exampleTest(cwd, input.baseline, target.path);
+  const example = await exampleTest(cwd, input.baseline, target);
   let probe: ProbeCode | undefined;
   let before: ProbeRun | undefined;
   let attempts = 0;

@@ -100,7 +100,10 @@ export function startFixRun(root: string, promptPath: string, onOutput: (chunk: 
     "Bash(npx vitest:*)",
   ].map(q);
   return new Promise((resolve) => {
-    const child = spawn("claude", args, { cwd: root, shell: win, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    // On Windows `claude` is a .cmd, so it needs a shell; a shell gets one command line (DEP0190 otherwise).
+    const child = win
+      ? spawn(["claude", ...args].join(" "), { cwd: root, shell: true, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] })
+      : spawn("claude", args, { cwd: root, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
     child.stdout.on("data", (d) => onOutput(String(d)));
     child.stderr.on("data", (d) => onOutput(String(d)));
     child.on("error", (err) => {
