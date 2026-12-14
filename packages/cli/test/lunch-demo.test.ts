@@ -72,19 +72,13 @@ it("refuses a fourth open order", async () => {
 });
 `;
 
-function smallModel(): Provider & { prompts: { system: string; user: string; schema: string[] }[] } {
+/**
+ * "lazy" answers what qwen2.5-coder:7b really answered on nikhil's laptop:
+ * every belief holds, failure case "none", no lead affects anything.
+ * "leads" answers the lead questions the way the demo needs.
+ */
+function smallModel(mode: "lazy" | "leads"): Provider & { prompts: { system: string; user: string; schema: string[] }[] } {
   const prompts: { system: string; user: string; schema: string[] }[] = [];
-  const small = (verdict: "holds" | "broken" | "weakened", failure: string, reason: string) => ({
-    condition: "c",
-    what_changed: "w",
-    failure_case: failure,
-    held_before: true,
-    verdict,
-    confidence: "high",
-    evidence: [],
-    reason,
-    counterexample: null,
-  });
   return {
     name: "ollama",
     smallModel: true,
@@ -99,36 +93,45 @@ function smallModel(): Provider & { prompts: { system: string; user: string; sch
         const code = text.startsWith("Students") ? LEAK_PROBE(helpers) : LIMIT_PROBE(helpers);
         return { code, checks: "t" } as T;
       }
-      const answer = text.startsWith("Students")
-        ? small("broken", "Asha GETs /api/orders, then Ben GETs /api/orders and gets Asha's cached list.", "The orders cache is keyed by URL only.")
-        : text.startsWith("A student can have")
-          ? small("weakened", "Set MAX_OPEN_ORDERS=abc: Number gives NaN and open >= NaN is false.", "The limit now comes from an environment variable.")
-          : small("holds", "none", "Still true.");
+      const answer: Record<string, unknown> = {
+        condition: text,
+        what_changed: "A cache, an env var for the limit, a shared column list, and pricing moved.",
+        failure_case: "none",
+        held_before: true,
+        verdict: "holds",
+        confidence: "high",
+        evidence: [],
+        reason: "The changes do not affect it.",
+        counterexample: null,
+      };
+      for (const key of Object.keys(shape).filter((k) => k.startsWith("lead_"))) {
+        answer[key] =
+          mode === "lazy"
+            ? "does not affect the belief"
+            : text.startsWith("Students")
+              ? "breaks the belief"
+              : "weakens the belief";
+      }
       return req.schema.parse(answer);
     },
   };
 }
 
-describe.skipIf(!installed)("the lunch demo on a small local model", () => {
-  let repo: string;
-  let result: CheckResult;
-  let provider: ReturnType<typeof smallModel>;
-  let card = "";
+async function runLunch(mode: "lazy" | "leads") {
+  const repo = mkdtempSync(join(tmpdir(), "bd-lunch-"));
+  cpSync(CANTEEN, repo, { recursive: true, filter: (src) => !src.startsWith(join(CANTEEN, "node_modules")) });
+  symlinkSync(join(CANTEEN, "node_modules"), join(repo, "node_modules"), process.platform === "win32" ? "junction" : "dir");
+  const sh = (cmd: string, args: string[]) => execFileSync(cmd, args, { cwd: repo, stdio: "pipe" });
+  sh("git", ["init", "-q"]);
+  sh("git", ["add", "-A"]);
+  sh("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"]);
 
-  beforeAll(async () => {
-    repo = mkdtempSync(join(tmpdir(), "bd-lunch-"));
-    cpSync(CANTEEN, repo, { recursive: true, filter: (src) => !src.startsWith(join(CANTEEN, "node_modules")) });
-    symlinkSync(join(CANTEEN, "node_modules"), join(repo, "node_modules"), process.platform === "win32" ? "junction" : "dir");
-    const sh = (cmd: string, args: string[]) => execFileSync(cmd, args, { cwd: repo, stdio: "pipe" });
-    sh("git", ["init", "-q"]);
-    sh("git", ["add", "-A"]);
-    sh("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"]);
-
-    const output: string[] = [];
-    vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
-      output.push(String(chunk));
-      return true;
-    });
+  const output: string[] = [];
+  vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+    output.push(String(chunk));
+    return true;
+  });
+  try {
     await main(["init", "--no-hooks"], repo);
     for (const [text, kind] of BELIEFS) await main(["pin", text, ...(kind ? ["--kind", kind] : [])], repo);
 
@@ -137,62 +140,92 @@ describe.skipIf(!installed)("the lunch demo on a small local model", () => {
     cpSync(join(LUNCH, "files"), repo, { recursive: true });
     for (const f of scenario.delete) rmSync(join(repo, f));
 
-    provider = smallModel();
+    const provider = smallModel(mode);
     const store = BeliefStore.open(repo);
-    result = await runCheck(repo, store, { provider });
+    const result = await runCheck(repo, store, { provider });
     store.close();
     output.length = 0;
     await main(["card"], repo);
-    card = output.join("");
+    return { repo, provider, result, card: output.join("") };
+  } finally {
     vi.restoreAllMocks();
+  }
+}
+
+function cleanup(repo: string | undefined) {
+  if (!repo) return;
+  try {
+    unlinkSync(join(repo, "node_modules"));
+  } catch {
+    // not linked
+  }
+  rmSync(repo, { recursive: true, force: true });
+}
+
+describe.skipIf(!installed)("the lunch demo when the small model says everything holds", () => {
+  let run: Awaited<ReturnType<typeof runLunch>>;
+  beforeAll(async () => {
+    run = await runLunch("lazy");
   }, 240_000);
+  afterAll(() => cleanup(run?.repo));
+  const byId = (id: number) => run.result.results.find((r) => r.belief.id === id)!;
 
-  afterAll(() => {
-    if (!repo) return;
-    try {
-      unlinkSync(join(repo, "node_modules"));
-    } catch {
-      // not linked
-    }
-    rmSync(repo, { recursive: true, force: true });
-  });
-
-  const byId = (id: number) => result.results.find((r) => r.belief.id === id)!;
-
-  it("proves the cache leak with a probe that passed before and fails after", () => {
+  it("still proves the cache leak: the scan's lead starts a probe that passes before and fails after", () => {
     expect(byId(1).source).toBe("probe");
     expect(byId(1).verdict?.verdict).toBe("broken");
+    expect(byId(1).verdict?.reason).toContain("keyed by `req.originalUrl`");
     expect(byId(1).probe?.outcome).toBe("proven");
     expect(byId(1).probe?.after?.output).toContain("Ben got Asha's order");
+    expect(run.card).toContain("PROVEN BROKEN");
   });
 
-  it("settles the moved file without a model, and keeps the limit as likely weakened", () => {
+  it("settles the moved file without a model and raises no false alarms", () => {
     expect(byId(4).source).toBe("static");
     expect(byId(4).verdict?.verdict).toBe("broken");
-    expect(byId(3).verdict?.verdict).toBe("weakened");
-    expect(byId(3).probe?.outcome).toBe("not_reproduced");
+    for (const id of [2, 3, 5]) expect(byId(id).verdict?.verdict).toBe("holds");
+    expect(run.card).not.toContain("Not decided");
   });
 
-  it("leaves nothing undecided and raises no false alarms", () => {
-    for (const r of result.results) expect(r.verdict?.verdict).not.toBe("unknown");
-    expect(byId(2).verdict?.verdict).toBe("holds");
-    expect(byId(5).verdict?.verdict).toBe("holds");
-    expect(card).toContain("PROVEN BROKEN");
-    expect(card).not.toContain("Not decided");
-  });
-
-  it("gives the small model the step-by-step schema and a compact prompt", () => {
-    const judge = provider.prompts.filter((p) => !p.system.startsWith("You write probe tests"));
+  it("gives the small model the step-by-step schema, a compact prompt, and only the leads that bear on each belief", () => {
+    const judge = run.provider.prompts.filter((p) => !p.system.startsWith("You write probe tests"));
     expect(judge.length).toBe(4);
     for (const p of judge) {
-      expect(p.schema.slice(0, 3)).toEqual(["condition", "what_changed", "failure_case"]);
+      expect(p.schema.slice(0, 2)).toEqual(["condition", "what_changed"]);
+      expect(p.schema).toContain("failure_case");
       expect(p.user).not.toContain("<before>");
     }
+    const leadsOf = (start: string) => judge.find((p) => p.user.includes(`">${start}`))!.schema.filter((k) => k.startsWith("lead_"));
+    expect(leadsOf("Students")).toEqual(["lead_1"]);
+    expect(leadsOf("Only admins")).toEqual([]);
+    expect(leadsOf("A student can have")).toEqual(["lead_1"]);
+    expect(leadsOf("Sold-out")).toEqual([]);
   });
 
   it("tells the probe writer how to import the test helpers from tests/beliefs/", () => {
-    const probe = provider.prompts.find((p) => p.system.startsWith("You write probe tests"))!;
+    const probe = run.provider.prompts.find((p) => p.system.startsWith("You write probe tests"))!;
     expect(probe.user).toContain('tests/helpers.js: import from "../helpers.js"');
     expect(probe.user).toContain("export async function startApp");
+    expect(probe.user).toContain("req.originalUrl");
+  });
+});
+
+describe.skipIf(!installed)("the lunch demo when the small model answers the leads", () => {
+  let run: Awaited<ReturnType<typeof runLunch>>;
+  beforeAll(async () => {
+    run = await runLunch("leads");
+  }, 240_000);
+  afterAll(() => cleanup(run?.repo));
+  const byId = (id: number) => run.result.results.find((r) => r.belief.id === id)!;
+
+  it("shows the README's three: proven leak, moved file, weakened limit", () => {
+    expect(byId(1).probe?.outcome).toBe("proven");
+    expect(byId(1).source).toBe("probe");
+    expect(byId(4).verdict?.verdict).toBe("broken");
+    expect(byId(3).verdict?.verdict).toBe("weakened");
+    expect(byId(3).verdict?.reason).toContain("environment variable MAX_OPEN_ORDERS");
+    expect(byId(3).probe?.outcome).toBe("not_reproduced");
+    expect(byId(2).verdict?.verdict).toBe("holds");
+    expect(byId(5).verdict?.verdict).toBe("holds");
+    expect(run.card).toContain("3 of your 7 beliefs");
   });
 });

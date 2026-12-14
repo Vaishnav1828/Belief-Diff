@@ -2,6 +2,7 @@ import type { BeliefKind, BeliefStatus } from "./belief.js";
 import type { FileChange } from "./diff.js";
 import { changedFiles, readAt, snapshot, type ChangedFile } from "./git.js";
 import { judgeBelief, type Verdict } from "./judge.js";
+import { findLeads, leadsFor, probeWorthy, type Lead } from "./leads.js";
 import { PROBE_KINDS, ProbeSandbox, proveBelief, type ProbeSettings } from "./probe.js";
 import { getProvider } from "./provider.js";
 import type { Provider } from "./providers/types.js";
@@ -161,6 +162,8 @@ export async function runCheck(cwd: string, store: BeliefStore, opts: CheckOptio
   let judged = 0;
   let probed = 0;
   let sandbox: ProbeSandbox | undefined;
+  // Pattern-scan the whole change once for spots where beliefs usually break (no model).
+  const leads = findLeads(await buildChanges(cwd, baseline, current, changed));
 
   const beliefs = store
     .activeBeliefs()
@@ -208,31 +211,45 @@ export async function runCheck(cwd: string, store: BeliefStore, opts: CheckOptio
       let verdict: Verdict;
       const changes = await buildChanges(cwd, baseline, current, files);
       const context = await buildContext(cwd, current, belief, changedPaths);
+      const beliefLeads = leadsFor(belief, leads).filter((l) => files.some((f) => f.path === l.file));
       try {
-        verdict = await judgeBelief({ belief: { text: belief.text, kind: belief.kind }, changes, context }, { provider });
+        verdict = await judgeBelief(
+          { belief: { text: belief.text, kind: belief.kind }, changes, context, leads: beliefLeads },
+          { provider },
+        );
       } catch (err) {
         finish({ belief, error: (err as Error).message });
         continue;
       }
-      const wantsProbe =
-        (verdict.verdict === "broken" || verdict.verdict === "weakened") &&
-        PROBE_KINDS.includes(belief.kind) &&
-        probed < maxProbes;
+      const judgeFlagged = verdict.verdict === "broken" || verdict.verdict === "weakened";
+      // A strong lead gets a probe even when the judge says it holds: a test
+      // that passes before and fails after is proof either way, and small
+      // models miss leaks like a cache keyed without the user.
+      const lead = judgeFlagged ? undefined : beliefLeads.find(probeWorthy);
+      const wantsProbe = (judgeFlagged || lead !== undefined) && PROBE_KINDS.includes(belief.kind) && probed < maxProbes;
       if (!wantsProbe) {
         finish({ belief, verdict, source: "judge" });
         continue;
       }
       probed++;
-      opts.onProgress?.(`  #${belief.id} writing a probe test and running it before and after...`);
+      opts.onProgress?.(
+        lead
+          ? `  #${belief.id} the judge says it holds, but ${lead.file} has a ${lead.kind} lead: writing a probe test to check...`
+          : `  #${belief.id} writing a probe test and running it before and after...`,
+      );
+      const probeVerdict = lead ? leadVerdict(lead) : verdict;
       sandbox ??= new ProbeSandbox(cwd);
       const result = await proveBelief(
         cwd,
-        { belief, verdict, baseline, current, changes, context },
+        { belief, verdict: probeVerdict, baseline, current, changes, context },
         { provider, settings: opts.probeSettings, sandbox },
       );
       const probe = store.addProbe({ beliefId: belief.id, baselineSha: baseline, currentSha: current, ...result });
       if (result.outcome === "proven") {
-        finish({ belief, verdict: { ...verdict, verdict: "broken" }, source: "probe", probe });
+        finish({ belief, verdict: { ...probeVerdict, verdict: "broken" }, source: "probe", probe });
+      } else if (lead) {
+        // The lead didn't reproduce, so the judge's "holds" stands.
+        finish({ belief, verdict, source: "judge" });
       } else {
         finish({ belief, verdict, source: "judge", probe });
       }
@@ -241,6 +258,18 @@ export async function runCheck(cwd: string, store: BeliefStore, opts: CheckOptio
     await sandbox?.dispose();
   }
   return { baseline, current, changed, results };
+}
+
+/** What a lead claims, in verdict form, for the probe writer (and the card, if the probe proves it). */
+function leadVerdict(lead: Lead): Verdict {
+  return {
+    held_before: true,
+    verdict: "broken",
+    confidence: "medium",
+    evidence: [lead.evidence],
+    reason: lead.summary,
+    counterexample: lead.scenario,
+  };
 }
 
 /** Beliefs that belong on the card: broken first, then weakened; high criticality first within each. */

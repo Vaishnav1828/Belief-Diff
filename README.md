@@ -231,9 +231,14 @@ flowchart LR
    whose anchored files didn't change; settle location beliefs with a static
    check (no model); send the rest to an LLM judge that returns a structured
    verdict with the offending lines and a concrete example; at most 10 judged
-   per check, and verdicts are cached.
+   per check, and verdicts are cached. A pattern scan (no model) also flags
+   **leads**, spots where beliefs usually break quietly: a cache keyed
+   without the user, a fixed limit moved to an environment variable, a
+   removed guard or owner filter. Small local models answer each lead as a
+   separate question.
 4. **Prove.** For access and behaviour beliefs the judge calls broken or
-   weakened, the model writes a probe test in the repo's own style (Vitest or
+   weakened, or that have a strong lead even when the judge says they hold,
+   the model writes a probe test in the repo's own style (Vitest or
    `node --test`). Belief Diff checks the checkpoint out into a temporary git
    worktree, links in your `node_modules`, and runs the probe. **It must pass
    there**; a probe that fails on code where the belief held is wrong, so the
