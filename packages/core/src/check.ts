@@ -162,6 +162,8 @@ export async function runCheck(cwd: string, store: BeliefStore, opts: CheckOptio
   let judged = 0;
   let probed = 0;
   let sandbox: ProbeSandbox | undefined;
+  /** undefined: not tried yet; null: loaded (or nothing to load); a string: why it failed. */
+  let warmUp: string | null | undefined;
   // Pattern-scan the whole change once for spots where beliefs usually break (no model).
   const leads = findLeads(await buildChanges(cwd, baseline, current, changed));
 
@@ -208,6 +210,24 @@ export async function runCheck(cwd: string, store: BeliefStore, opts: CheckOptio
       }
       judged++;
       const provider = opts.provider ?? getProvider();
+      // Load a local model once, up front: the first call shows progress
+      // instead of sitting silent, and if the model can't be reached every
+      // belief reports that one error without trying again.
+      if (warmUp === undefined) {
+        warmUp = null;
+        if (provider.warmUp) {
+          opts.onProgress?.(`  loading ${provider.modelFor("judge")}...`);
+          try {
+            await provider.warmUp("judge");
+          } catch (err) {
+            warmUp = (err as Error).message;
+          }
+        }
+      }
+      if (warmUp) {
+        finish({ belief, error: warmUp });
+        continue;
+      }
       let verdict: Verdict;
       const changes = await buildChanges(cwd, baseline, current, files);
       const context = await buildContext(cwd, current, belief, changedPaths);

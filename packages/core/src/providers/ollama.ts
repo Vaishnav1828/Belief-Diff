@@ -38,6 +38,13 @@ function isConnectionRefused(err: unknown): boolean {
   return cause?.code === "ECONNREFUSED" || /ECONNREFUSED/.test(String(err));
 }
 
+/** The low-level reason, such as "ECONNREFUSED 127.0.0.1:11434", so a report says what Node actually saw. */
+function detail(err: unknown): string {
+  const cause = (err as { cause?: { code?: string; message?: string; errors?: { message?: string }[] } })?.cause;
+  const inner = cause?.errors?.map((e) => e.message).join("; ") || cause?.message || cause?.code;
+  return inner ? String(inner) : String((err as Error)?.message ?? err);
+}
+
 function isNetworkError(err: unknown): boolean {
   return err instanceof TypeError || /fetch failed|socket|ECONNRESET|timeout/i.test(String(err));
 }
@@ -54,7 +61,7 @@ export function ollamaProvider(opts: OllamaOptions = {}): Provider {
       return new Error(`Ollama doesn't have ${model} yet. Run: ollama pull ${model}`);
     }
     if (isConnectionRefused(err)) {
-      return new Error(`Can't reach Ollama at ${host}. Is it running? Start it with: ollama serve`);
+      return new Error(`Can't reach Ollama at ${host} (${detail(err)}). Is it running? Start it with: ollama serve`);
     }
     if (isNetworkError(err)) {
       return new Error(`Ollama dropped the request (${String(err)}). The machine may be short on memory for ${model}.`);

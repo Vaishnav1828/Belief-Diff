@@ -260,6 +260,42 @@ describe("probes in the check ladder", () => {
   });
 });
 
+describe("loading a local model", () => {
+  it("tries once up front, and every belief reports why when the model can't be reached", async () => {
+    const store = BeliefStore.open(repo);
+    try {
+      for (const text of ["Students can only see their own orders", "Ben's orders stay Ben's"]) {
+        store.addBelief({ text, kind: "access", anchors: [], sourceType: "pin", sourceRef: "t", criticality: "high" });
+      }
+      store.setBaseline(await snapshot(repo, "baseline"));
+      writeFileSync(join(repo, "src/orders.js"), ORDERS_AFTER);
+      let warmUps = 0;
+      let calls = 0;
+      const provider: Provider = {
+        name: "ollama",
+        smallModel: true,
+        modelFor: () => "m",
+        async warmUp() {
+          warmUps++;
+          throw new Error("Can't reach Ollama at http://127.0.0.1:11434 (connect ECONNREFUSED 127.0.0.1:11434).");
+        },
+        async generate<T>(): Promise<T> {
+          calls++;
+          throw new Error("should not be called");
+        },
+      };
+      const progress: string[] = [];
+      const result = await runCheck(repo, store, { provider, onProgress: (m) => progress.push(m) });
+      expect(warmUps).toBe(1);
+      expect(calls).toBe(0);
+      expect(progress[0]).toContain("loading m");
+      expect(result.results.map((r) => r.error)).toEqual([expect.stringContaining("ECONNREFUSED"), expect.stringContaining("ECONNREFUSED")]);
+    } finally {
+      store.close();
+    }
+  });
+});
+
 describe("plain-text probe replies from small models", () => {
   it("takes the longest fenced block and the CHECKS line", async () => {
     const { parseProbeReply } = await import("../src/probe.js");

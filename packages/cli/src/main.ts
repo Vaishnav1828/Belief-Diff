@@ -205,6 +205,7 @@ async function cmdCheck(cwd: string, args: string[]): Promise<number> {
       onProgress: out,
       onResult: (r) => {
         if (r.verdict && !r.cached) out(`  #${r.belief.id} ${r.verdict.verdict} (${r.source})`);
+        else if (r.error) out(`  #${r.belief.id} not decided: ${r.error}`);
       },
     });
     out("");
