@@ -214,6 +214,11 @@ describe.skipIf(!installed)("the lunch demo when the small model says everything
     const probe = run.provider.prompts.find((p) => p.system.startsWith("You write probe tests"))!;
     expect(probe.user).toContain('tests/helpers.js: import from "../helpers.js"');
     expect(probe.user).toContain("export async function startApp");
+    // The helper's own imports are shown too, so the seed users are visible and not invented.
+    expect(probe.user).toContain('<test_helper path="src/db.js" import_from_probe="../../src/db.js">');
+    expect(probe.user).toContain("export const SEED_USERS");
+    expect(probe.system).toContain("Never invent emails");
+    expect(probe.user).toContain("does not contain the id of A's item");
     expect(probe.user).toContain("req.originalUrl");
     // Compact for small models: diffs, not whole numbered files.
     expect(probe.user).not.toContain("<checkpoint>\n");

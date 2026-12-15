@@ -161,19 +161,28 @@ export async function probeImports(
   files: string[],
 ): Promise<ProbeImport[]> {
   const imports: ProbeImport[] = [];
-  const seen = new Set<string>();
-  const exampleDir = posix.dirname(examplePath);
+  const seen = new Set<string>([examplePath]);
   const probeDir = posix.dirname(target.path);
-  for (const m of exampleContent.matchAll(/(?:from\s+|import\s*\(\s*|import\s+)["'](\.{1,2}\/[^"']+)["']/g)) {
-    const path = posix.normalize(posix.join(exampleDir, m[1]!));
-    if (seen.has(path) || !files.includes(path)) continue;
-    seen.add(path);
-    let specifier = posix.relative(probeDir, path);
-    if (!specifier.startsWith(".")) specifier = `./${specifier}`;
-    const isTestCode = path.startsWith(`${exampleDir}/`) || /(^|\/)(tests?|__tests__)\//.test(path);
-    const content = isTestCode ? ((await readAt(cwd, sha, path)) ?? undefined)?.slice(0, 6000) : undefined;
-    imports.push({ path, specifier, content });
-  }
+  const testDir = posix.dirname(examplePath);
+  let shown = 0;
+  const visit = async (fromPath: string, content: string, depth: number) => {
+    for (const m of content.matchAll(/(?:from\s+|import\s*\(\s*|import\s+)["'](\.{1,2}\/[^"']+)["']/g)) {
+      const path = posix.normalize(posix.join(posix.dirname(fromPath), m[1]!));
+      if (seen.has(path) || !files.includes(path)) continue;
+      seen.add(path);
+      let specifier = posix.relative(probeDir, path);
+      if (!specifier.startsWith(".")) specifier = `./${specifier}`;
+      const isTestCode = path.startsWith(`${testDir}/`) || /(^|\/)(tests?|__tests__)\//.test(path);
+      // Show test helpers, and the files they import (where seed users and fixtures live),
+      // so the model uses data that exists instead of inventing it.
+      const show = (isTestCode || depth > 0) && shown < 4;
+      const text = show ? ((await readAt(cwd, sha, path)) ?? undefined) : undefined;
+      if (text !== undefined) shown++;
+      imports.push({ path, specifier, content: text?.slice(0, 6000) });
+      if (isTestCode && depth === 0 && text) await visit(path, text, depth + 1);
+    }
+  };
+  await visit(examplePath, exampleContent, 0);
   return imports;
 }
 
@@ -195,6 +204,8 @@ Rules:
 - Test the belief itself, not the diff. Write it so it would catch any change that breaks the belief, not only this one.
 - Follow the counterexample when there is one: set up the exact situation it describes (for example, two different users making requests one after the other against the same running app) and assert what the belief says should happen.
 - If test helpers are shown (<test_helper>), use them to start the app and log in, the way the existing test does, and import them with the path given in <imports_from_probe>.
+- Use only users, ids and data that already exist: the ones the existing test uses, or the seed data shown. Never invent emails, names or ids.
+- Every assertion must hold on the checkpoint. Check ids you created yourself in the test (for example: user B's list must not contain the id of the order user A just placed), not that two lists differ or that an error response is empty.
 - Import the project's code with relative paths from the probe's own location. Use only Node built-ins and packages the project already depends on.
 - No network except localhost. If you start a server, listen on port 0 and close it at the end. Use in-memory or temporary databases and temp folders, never the developer's real data.
 - Keep it short: one to three test cases. Write assertion messages in plain words that say what went wrong, such as "student A got student B's order 42".
@@ -252,7 +263,7 @@ export function renderProbePrompt(input: ProbeInput, opts: { compact?: boolean }
   }
   if (input.retry) {
     parts.push(
-      `<previous_attempt>\nThis probe FAILED on the checkpoint code, where the belief held, so it is wrong. Fix the test (not the belief) so it passes on the checkpoint and still checks the belief.\n<code>\n${input.retry.code}\n</code>\n<output>\n${input.retry.output}\n</output>\n</previous_attempt>`,
+      `<previous_attempt>\nThis probe FAILED on the checkpoint code, where the belief held, so it is wrong. Fix the test (not the belief) so it passes on the checkpoint and still checks the belief. Read the error: a failed login or lookup means the test used a user or id that doesn't exist, so use the ones from the existing test or the seed data.\n<code>\n${input.retry.code}\n</code>\n<output>\n${input.retry.output}\n</output>\n</previous_attempt>`,
     );
   }
   return parts.join("\n");
