@@ -208,7 +208,10 @@ export function fromSmallModel(out: SmallModelVerdict, leads: Lead[] = []): Verd
   const answers = leads.map((lead, i) => ({ lead, answer: out[`lead_${i + 1}`] }));
   const rank = { holds: 0, weakened: 1, broken: 2 } as const;
   for (const { lead, answer } of answers) {
-    const says = answer === "breaks the belief" ? "broken" : answer === "weakens the belief" ? "weakened" : undefined;
+    let says: "broken" | "weakened" | undefined =
+      answer === "breaks the belief" ? "broken" : answer === "weakens the belief" ? "weakened" : undefined;
+    // A value moved to the environment still works at its default: that is weakened by definition.
+    if (says === "broken" && lead.kind === "env-config") says = "weakened";
     if (!says || rank[says] <= rank[verdict.verdict as keyof typeof rank]) continue;
     verdict.verdict = says;
     verdict.reason = lead.summary;

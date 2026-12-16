@@ -53,6 +53,29 @@ describe("orders", () => {
 });
 `;
 
+/** What qwen wrote on nikhil's run: valid, but it tests GET /api/orders/:id, which the cache doesn't touch. */
+const MISSED_PROBE = (helpers: string) => `import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { startApp } from "${helpers}";
+
+let app;
+beforeAll(async () => {
+  app = await startApp();
+});
+afterAll(async () => {
+  await app.close();
+});
+
+describe("Students can only see their own orders", () => {
+  it("user A cannot see user B's order", async () => {
+    const asha = await app.as("asha@campus.edu");
+    const ben = await app.as("ben@campus.edu");
+    const { body: order } = await ben.post("/api/orders", { items: [{ menuItemId: 2 }] });
+    const response = await asha.get(\`/api/orders/\${order.id}\`);
+    expect(response.status).toBe(404);
+  });
+});
+`;
+
 const LIMIT_PROBE = (helpers: string) => `import { afterEach, beforeEach, expect, it } from "vitest";
 import { startApp } from "${helpers}";
 
@@ -87,11 +110,17 @@ function smallModel(mode: "lazy" | "leads"): Provider & { prompts: { system: str
     modelFor: () => "qwen2.5-coder:7b",
     async generateText(req) {
       prompts.push({ system: req.system, user: req.user, schema: [] });
-      // What qwen did on the real run: the first probe broke off in a loop.
-      if (mode === "lazy" && (textCalls++ === 0)) throw new Error("prediction aborted, token repeat limit reached");
+      // What qwen did on the real runs: the first probe broke off in a loop,
+      // the next one tested a route the cache doesn't touch.
+      const call = textCalls++;
+      if (mode === "lazy" && call === 0) throw new Error("prediction aborted, token repeat limit reached");
       const text = /<belief kind="[a-z]+">(.*)<\/belief>/.exec(req.user)?.[1] ?? "";
       const helpers = /tests\/helpers\.js: import from "([^"]+)"/.exec(req.user)?.[1] ?? "./helpers.js";
-      const code = text.startsWith("Students") ? LEAK_PROBE(helpers) : LIMIT_PROBE(helpers);
+      const code = !text.startsWith("Students")
+        ? LIMIT_PROBE(helpers)
+        : mode === "lazy" && call === 1
+          ? MISSED_PROBE(helpers)
+          : LEAK_PROBE(helpers);
       return `Here is the probe test:\n\n\`\`\`javascript\n${code}\`\`\`\n\nCHECKS: a student never gets another student's orders.`;
     },
     async generate<T>(req: StructuredRequest<T>): Promise<T> {
@@ -114,9 +143,7 @@ function smallModel(mode: "lazy" | "leads"): Provider & { prompts: { system: str
         answer[key] =
           mode === "lazy"
             ? "does not affect the belief"
-            : text.startsWith("Students")
-              ? "breaks the belief"
-              : "weakens the belief";
+            : "breaks the belief"; // for the env lead too: it is capped at weakened
       }
       return req.schema.parse(answer);
     },
@@ -182,8 +209,8 @@ describe.skipIf(!installed)("the lunch demo when the small model says everything
     expect(byId(1).verdict?.reason).toContain("keyed by `req.originalUrl`");
     expect(byId(1).probe?.outcome).toBe("proven");
     expect(byId(1).probe?.after?.output).toContain("Ben got Asha's order");
-    // The first reply broke off (as qwen's did); the retry wrote the probe.
-    expect(byId(1).probe?.attempts).toBe(2);
+    // First reply broke off, second missed the cached route (both as qwen's did), third proved it.
+    expect(byId(1).probe?.attempts).toBe(3);
     expect(byId(1).probe?.checks).toBe("a student never gets another student's orders.");
     expect(run.card).toContain("PROVEN BROKEN");
   });
@@ -219,6 +246,11 @@ describe.skipIf(!installed)("the lunch demo when the small model says everything
     expect(probe.user).toContain("export const SEED_USERS");
     expect(probe.system).toContain("Never invent emails");
     expect(probe.user).toContain("does not contain the id of A's item");
+    // The example is the test closest to the belief, and a probe that missed the change is told so.
+    expect(probe.user).toContain('<existing_test path="tests/orders.test.js">');
+    const missed = run.provider.prompts.filter((p) => p.system.startsWith("You write probe tests"))[2]!;
+    expect(missed.user).toContain("PASSED on the new code too");
+    expect(missed.user).toContain("src/routes/orders.js line 33");
     expect(probe.user).toContain("req.originalUrl");
     // Compact for small models: diffs, not whole numbered files.
     expect(probe.user).not.toContain("<checkpoint>\n");
@@ -240,7 +272,8 @@ describe.skipIf(!installed)("the lunch demo when the small model answers the lea
     expect(byId(4).verdict?.verdict).toBe("broken");
     expect(byId(3).verdict?.verdict).toBe("weakened");
     expect(byId(3).verdict?.reason).toContain("environment variable MAX_OPEN_ORDERS");
-    expect(byId(3).probe?.outcome).toBe("not_reproduced");
+    // A test runs at the default limit, where the belief holds, so no probe is spent on it.
+    expect(byId(3).probe).toBeUndefined();
     expect(byId(2).verdict?.verdict).toBe("holds");
     expect(byId(5).verdict?.verdict).toBe("holds");
     expect(run.card).toContain("3 of your 7 beliefs");

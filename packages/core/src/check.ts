@@ -246,7 +246,11 @@ export async function runCheck(cwd: string, store: BeliefStore, opts: CheckOptio
       // that passes before and fails after is proof either way, and small
       // models miss leaks like a cache keyed without the user.
       const lead = judgeFlagged ? undefined : beliefLeads.find(probeWorthy);
-      const wantsProbe = (judgeFlagged || lead !== undefined) && PROBE_KINDS.includes(belief.kind) && probed < maxProbes;
+      // Weakened because a value now comes from the environment: a test runs at
+      // the default, where the belief still holds, so a probe can't show it.
+      const settingOnly = verdict.verdict === "weakened" && beliefLeads.some((l) => l.kind === "env-config");
+      const wantsProbe =
+        (judgeFlagged || lead !== undefined) && !settingOnly && PROBE_KINDS.includes(belief.kind) && probed < maxProbes;
       if (!wantsProbe) {
         finish({ belief, verdict, source: "judge" });
         continue;

@@ -133,13 +133,26 @@ async function exampleTest(
   cwd: string,
   sha: string,
   target: ProbeTarget,
+  hints: { belief?: string; changed?: string[] } = {},
 ): Promise<{ path: string; content: string; imports: ProbeImport[] } | undefined> {
   const files = await listFiles(cwd, sha);
   const tests = files.filter(
     (f) => /\.(test|spec)\.[cm]?[jt]sx?$/.test(f) && !f.includes("node_modules/") && f !== target.path,
   );
-  // Prefer a test that isn't itself a pinned probe.
-  const pick = tests.find((f) => !f.includes("/beliefs/")) ?? tests[0];
+  // Prefer a test that isn't itself a pinned probe, and the one closest to the
+  // belief: named after a changed file (orders.js -> orders.test.js), then
+  // sharing the belief's words. Small models copy the example closely.
+  const stems = (hints.changed ?? []).map((p) => posix.basename(p).replace(/\.[^.]+$/, "").toLowerCase());
+  const words = (hints.belief ?? "").toLowerCase().match(/[a-z]{4,}/g) ?? [];
+  const score = (f: string) => {
+    const name = posix.basename(f).toLowerCase();
+    return (
+      (f.includes("/beliefs/") ? -10 : 0) +
+      (stems.some((s) => name.startsWith(`${s}.`)) ? 5 : 0) +
+      words.filter((w) => name.includes(w) || name.includes(w.replace(/s$/, ""))).length
+    );
+  };
+  const pick = [...tests].sort((a, b) => score(b) - score(a))[0];
   if (!pick) return undefined;
   const content = await readAt(cwd, sha, pick);
   if (content === null) return undefined;
@@ -226,7 +239,11 @@ export interface ProbeInput {
   example?: { path: string; content: string; imports?: ProbeImport[] };
   packageJson?: string;
   /** When a first attempt failed on the checkpoint: its code and output. */
-  retry?: { code: string; output: string };
+  /**
+   * A previous attempt and what went wrong: it failed on the checkpoint
+   * (so it was wrong), or it passed on the new code too (so it missed the change).
+   */
+  retry?: { code: string; output: string; kind?: "failed_before" | "passed_after" };
 }
 
 export function renderProbePrompt(input: ProbeInput, opts: { compact?: boolean } = {}): string {
@@ -261,11 +278,19 @@ export function renderProbePrompt(input: ProbeInput, opts: { compact?: boolean }
   for (const ctx of input.context ?? []) {
     parts.push(`<unchanged_file path="${ctx.path}">\n${ctx.content}\n</unchanged_file>`);
   }
-  if (input.retry) {
+  if (input.retry?.kind === "passed_after") {
+    const at = input.verdict.evidence.find((e) => e.side === "after");
+    parts.push(
+      `<previous_attempt>\nThis probe passed on the checkpoint, which is good, but it PASSED on the new code too, so it does not test what the change did. Keep what made it pass on the checkpoint (the same helpers, users and setup), and change the steps to follow the counterexample exactly` +
+        (at ? `, so that the test goes through the changed code: ${at.file} line ${at.line}: ${at.snippet}` : "") +
+        `.\n<code>\n${input.retry.code}\n</code>\n</previous_attempt>`,
+    );
+  } else if (input.retry) {
     parts.push(
       `<previous_attempt>\nThis probe FAILED on the checkpoint code, where the belief held, so it is wrong. Fix the test (not the belief) so it passes on the checkpoint and still checks the belief. Read the error: a failed login or lookup means the test used a user or id that doesn't exist, so use the ones from the existing test or the seed data.\n<code>\n${input.retry.code}\n</code>\n<output>\n${input.retry.output}\n</output>\n</previous_attempt>`,
     );
   }
+
   return parts.join("\n");
 }
 
@@ -473,9 +498,20 @@ export async function proveBelief(cwd: string, input: ProveInput, opts: ProveOpt
   // Small local models get one more try: their replies break off more often.
   const maxAttempts = opts.maxAttempts ?? (opts.provider.smallModel ? 3 : 2);
   const pkg = await readAt(cwd, input.baseline, "package.json");
-  const example = await exampleTest(cwd, input.baseline, target);
+  const example = await exampleTest(cwd, input.baseline, target, {
+    belief: input.belief.text,
+    changed: input.changes.map((c) => c.path),
+  });
+  // A small model's probe that passes on both sides often just missed the
+  // changed code (it tested GET /orders/:id when the cache was on GET /orders),
+  // so it gets another try with that said. Hosted models keep "not confirmed".
+  const retryIfMissed = opts.provider.smallModel === true;
   let probe: ProbeCode | undefined;
   let before: ProbeRun | undefined;
+  let after: ProbeRun | undefined;
+  /** The last probe that passed on the checkpoint, kept in case a later try is worse. */
+  let valid: { probe: ProbeCode; before: ProbeRun; after: ProbeRun } | undefined;
+  let retry: ProbeInput["retry"];
   let attempts = 0;
   try {
     let writeError: unknown;
@@ -484,17 +520,17 @@ export async function proveBelief(cwd: string, input: ProveInput, opts: ProveOpt
       let next: ProbeCode;
       try {
         next = await writeProbe(
-        {
-          belief: input.belief,
-          verdict: input.verdict,
-          changes: input.changes,
-          target,
-          context: input.context,
-          example,
-          packageJson: pkg ?? undefined,
-          retry: probe && before ? { code: probe.code, output: before.output } : undefined,
-        },
-        opts.provider,
+          {
+            belief: input.belief,
+            verdict: input.verdict,
+            changes: input.changes,
+            target,
+            context: input.context,
+            example,
+            packageJson: pkg ?? undefined,
+            retry,
+          },
+          opts.provider,
         );
       } catch (err) {
         // A reply that broke off or had no test in it: try again, it costs one call.
@@ -502,23 +538,30 @@ export async function proveBelief(cwd: string, input: ProveInput, opts: ProveOpt
         continue;
       }
       probe = next;
+      after = undefined;
       before = await runProbeAt(sandbox, input.baseline, target, probe.code, settings);
-      if (before.passed) break;
+      if (!before.passed) {
+        retry = { kind: "failed_before", code: probe.code, output: before.output };
+        continue;
+      }
+      after = await runProbeAt(sandbox, input.current, target, probe.code, settings);
+      valid = { probe, before, after };
+      if (!after.passed || !retryIfMissed) break;
+      retry = { kind: "passed_after", code: probe.code, output: after.output };
+    }
+    if (valid) {
+      return {
+        outcome: valid.after.passed ? "not_reproduced" : "proven",
+        path: target.path,
+        code: valid.probe.code,
+        checks: valid.probe.checks,
+        before: valid.before,
+        after: valid.after,
+        attempts,
+      };
     }
     if (!probe || !before) throw writeError ?? new Error("No probe was written.");
-    if (!before.passed) {
-      return { outcome: "invalid", path: target.path, code: probe.code, checks: probe.checks, before, attempts };
-    }
-    const after = await runProbeAt(sandbox, input.current, target, probe.code, settings);
-    return {
-      outcome: after.passed ? "not_reproduced" : "proven",
-      path: target.path,
-      code: probe.code,
-      checks: probe.checks,
-      before,
-      after,
-      attempts,
-    };
+    return { outcome: "invalid", path: target.path, code: probe.code, checks: probe.checks, before, attempts };
   } catch (err) {
     return {
       outcome: "error",

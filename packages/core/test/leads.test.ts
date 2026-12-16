@@ -83,4 +83,10 @@ describe("small-model judge with leads", () => {
     expect(v.verdict).toBe("holds");
     expect(v.analysis).toContain("Lead 1 (cache-key): does not affect the belief");
   });
+
+  it("caps an environment-variable lead at weakened", () => {
+    const env = findLeads([{ path: "a.js", before: "const MAX = 3;\n", after: "const MAX = Number(process.env.MAX ?? 3);\n" }]);
+    const v = fromSmallModel({ ...base, lead_1: "breaks the belief" }, env);
+    expect(v.verdict).toBe("weakened");
+  });
 });
