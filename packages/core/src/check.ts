@@ -232,6 +232,30 @@ export async function runCheck(cwd: string, store: BeliefStore, opts: CheckOptio
       const changes = await buildChanges(cwd, baseline, current, files);
       const context = await buildContext(cwd, current, belief, changedPaths);
       const beliefLeads = leadsFor(belief, leads).filter((l) => files.some((f) => f.path === l.file));
+      const strongLead = beliefLeads.find(probeWorthy);
+      const canProbe = PROBE_KINDS.includes(belief.kind);
+
+      // Small local models are slow (minutes a call on a laptop), so a strong
+      // lead goes straight to a probe test: if it proves the break, the judge
+      // call is skipped. If not, the judge decides as usual.
+      let leadProbe: StoredProbe | undefined;
+      if (provider.smallModel && strongLead && canProbe && probed < maxProbes) {
+        probed++;
+        opts.onProgress?.(`  #${belief.id} ${strongLead.file} has a ${strongLead.kind} lead: writing a probe test first...`);
+        const claim = leadVerdict(strongLead);
+        sandbox ??= new ProbeSandbox(cwd);
+        const result = await proveBelief(
+          cwd,
+          { belief, verdict: claim, baseline, current, changes, context },
+          { provider, settings: opts.probeSettings, sandbox },
+        );
+        leadProbe = store.addProbe({ beliefId: belief.id, baselineSha: baseline, currentSha: current, ...result });
+        if (result.outcome === "proven") {
+          finish({ belief, verdict: { ...claim, verdict: "broken" }, source: "probe", probe: leadProbe });
+          continue;
+        }
+      }
+
       try {
         verdict = await judgeBelief(
           { belief: { text: belief.text, kind: belief.kind }, changes, context, leads: beliefLeads },
@@ -242,15 +266,19 @@ export async function runCheck(cwd: string, store: BeliefStore, opts: CheckOptio
         continue;
       }
       const judgeFlagged = verdict.verdict === "broken" || verdict.verdict === "weakened";
+      if (leadProbe) {
+        // The lead's probe already ran and didn't prove it; don't spend another.
+        finish({ belief, verdict, source: "judge", probe: judgeFlagged ? leadProbe : undefined });
+        continue;
+      }
       // A strong lead gets a probe even when the judge says it holds: a test
       // that passes before and fails after is proof either way, and small
       // models miss leaks like a cache keyed without the user.
-      const lead = judgeFlagged ? undefined : beliefLeads.find(probeWorthy);
+      const lead = judgeFlagged ? undefined : strongLead;
       // Weakened because a value now comes from the environment: a test runs at
       // the default, where the belief still holds, so a probe can't show it.
       const settingOnly = verdict.verdict === "weakened" && beliefLeads.some((l) => l.kind === "env-config");
-      const wantsProbe =
-        (judgeFlagged || lead !== undefined) && !settingOnly && PROBE_KINDS.includes(belief.kind) && probed < maxProbes;
+      const wantsProbe = (judgeFlagged || lead !== undefined) && !settingOnly && canProbe && probed < maxProbes;
       if (!wantsProbe) {
         finish({ belief, verdict, source: "judge" });
         continue;

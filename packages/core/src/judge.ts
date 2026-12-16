@@ -167,7 +167,7 @@ Fill the fields in this order.
 
 1. condition: the belief as a concrete condition on the code. Example: "DELETE /api/account only deletes the account of the user who is logged in".
 
-2. what_changed: go through the diff hunk by hunk. For each one, say in a few words what it does and whether it touches the condition.
+2. what_changed: one short line per diff hunk: what it does, and whether it touches the condition. Keep every field short; the developer reads one sentence.
 
 3. lead_1, lead_2, ... (only when the prompt has <leads>): a pattern scan flagged these spots. For each, look at the code it points to and answer whether it, as described, makes this belief false ("breaks the belief"), makes it depend on a setting ("weakens the belief"), or "does not affect the belief". Follow the code, don't guess from the summary: a cache whose key doesn't include the user does serve one user's data to another.
 
@@ -186,7 +186,7 @@ Fill the fields in this order.
    - "weakened": the belief still holds with the default settings, but it now depends on something that can change without a code change (an environment variable, a config value, a flag), or it has a new narrow exception.
    - "holds": your failure_case is "none". A refactor, rename, moved file, shared constant or reformatting that keeps the same behaviour holds, even when it touches the same lines.
 
-7. confidence, evidence (lines from the numbered after code that decide it: file, side "after", line number, exact snippet), reason (one plain sentence for the developer naming the cause), counterexample (your failure_case when broken or weakened, otherwise null).`;
+7. confidence, evidence (at most 2 lines from the numbered after code that decide it: file, side "after", line number, exact snippet), reason (one plain sentence for the developer naming the cause), counterexample (your failure_case when broken or weakened, otherwise null).`;
 
 /**
  * The stored verdict for a small-model answer: the working goes in

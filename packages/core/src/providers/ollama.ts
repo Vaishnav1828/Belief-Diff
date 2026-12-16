@@ -28,6 +28,8 @@ export interface OllamaOptions {
 
 /** A probe test is well under this; a reply that reaches it is looping. */
 const MAX_TEXT_TOKENS = 3000;
+/** A verdict or an extraction is a few hundred tokens. */
+const MAX_JSON_TOKENS = 1500;
 
 /** Keep the model in memory between calls so only the first one pays the load time. */
 const KEEP_ALIVE = "30m";
@@ -84,8 +86,8 @@ export function ollamaProvider(opts: OllamaOptions = {}): Provider {
       options: {
         temperature: 0,
         num_ctx: numCtx,
-        // Plain text (probe code) gets a cap so a model stuck in a loop stops instead of running for minutes.
-        ...(format ? {} : { num_predict: MAX_TEXT_TOKENS }),
+        // A cap so a model stuck in a loop stops instead of running for minutes.
+        num_predict: format ? MAX_JSON_TOKENS : MAX_TEXT_TOKENS,
       },
       messages: [
         {

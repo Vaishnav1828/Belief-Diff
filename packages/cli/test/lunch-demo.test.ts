@@ -224,14 +224,15 @@ describe.skipIf(!installed)("the lunch demo when the small model says everything
 
   it("gives the small model the step-by-step schema, a compact prompt, and only the leads that bear on each belief", () => {
     const judge = run.provider.prompts.filter((p) => !p.system.startsWith("You write probe tests"));
-    expect(judge.length).toBe(4);
+    // #1's lead went straight to a probe, which proved it, so #1 needed no judge call.
+    expect(judge.length).toBe(3);
+    expect(judge.some((p) => p.user.includes('">Students'))).toBe(false);
     for (const p of judge) {
       expect(p.schema.slice(0, 2)).toEqual(["condition", "what_changed"]);
       expect(p.schema).toContain("failure_case");
       expect(p.user).not.toContain("<before>");
     }
     const leadsOf = (start: string) => judge.find((p) => p.user.includes(`">${start}`))!.schema.filter((k) => k.startsWith("lead_"));
-    expect(leadsOf("Students")).toEqual(["lead_1"]);
     expect(leadsOf("Only admins")).toEqual([]);
     expect(leadsOf("A student can have")).toEqual(["lead_1"]);
     expect(leadsOf("Sold-out")).toEqual([]);
