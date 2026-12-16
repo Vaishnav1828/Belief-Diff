@@ -235,7 +235,7 @@ async function bench() {
           .map(([id]) => id);
         const quota = Object.values(byBelief).find((v) => v.error && /quota|exhausted|429/i.test(v.error));
         // Ollama stopped or the laptop slept: don't record the case as missed, stop and let --resume redo it.
-        const down = Object.values(byBelief).find((v) => v.error && /Can't reach Ollama|dropped the request/i.test(v.error));
+        const down = Object.values(byBelief).find((v) => v.error && /Can't reach Ollama|dropped the request|runner has unexpectedly stopped/i.test(v.error));
         if (quota || down) {
           console.log(`\nStopped at ${c.id}: ${quota ? "the model's quota ran out" : "the model stopped answering"} (${(quota ?? down).error}).`);
           console.log(`Results so far are saved. Continue later with: node demo/benchmark/run.mjs --resume "${outDir}" ...`);

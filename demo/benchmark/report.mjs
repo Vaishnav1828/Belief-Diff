@@ -26,7 +26,8 @@ export function summarize(done) {
 }
 
 export function renderReport(done, beliefs, totalCases) {
-  const rows = done.cases;
+  // Pairs together (b01, h01, b02, ...), whatever order a resumed run finished them in.
+  const rows = [...done.cases].sort((a, b) => a.id.slice(1).localeCompare(b.id.slice(1)) || a.id.localeCompare(b.id));
   const s = summarize(done);
   const lines = [
     `# Belief Diff benchmark`,
@@ -65,6 +66,7 @@ export function modelLabel(provider) {
   const [name, model = ""] = String(provider).split("/");
   const known = {
     "qwen2.5-coder:7b": "Qwen2.5-Coder 7B",
+    "qwen2.5:7b": "Qwen2.5 7B Instruct",
     "qwen2.5-coder:14b": "Qwen2.5-Coder 14B",
     "qwen3-coder:30b": "Qwen3-Coder 30B",
     "gemini-3.8-flash": "Gemini 3.8 Flash",

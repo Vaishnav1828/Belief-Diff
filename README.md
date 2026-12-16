@@ -37,7 +37,9 @@ tests stay green and the diff looks reasonable. You find out in production,
 or worse, a user does.
 
 In our benchmark of 15 realistic agent mistakes on a small web app, **the
-app's own test suite caught 1 of the 15.**
+app's own test suite caught 1 of the 15.** Belief Diff, on a free 7B model
+running on a CPU, caught 6, and raised no alarm on any of the 15 harmless
+look-alike changes.
 
 ## What Belief Diff does
 
@@ -103,10 +105,24 @@ prompt into a belief about the typo.
 hand-written oracle test, checked in CI on Linux and Windows.
 
 <!-- bench:start -->
-| | App's own tests | Belief Diff |
+| | App's own tests | Belief Diff, Qwen2.5 7B Instruct (local, Ollama) |
 |---|---|---|
-| Breaks caught | 1 of 15 | _run in progress_ |
+| Breaks caught | 1 of 15 | **6 of 15** |
+| Breaks proven by a probe test | n/a | **1 of 15** |
+| Harmless changes with no alarm | 15 of 15 | 15 of 15 |
+| PROVEN labels on a belief that still held | n/a | 0 |
+
+155 model calls in 5 hours on a CPU, with no GPU and no API key. Every case and verdict is in [demo/benchmark/RESULTS.md](demo/benchmark/RESULTS.md).
 <!-- bench:end -->
+
+The harmless twins matter as much as the breaks: a tool that cries wolf gets
+turned off, and this one stayed quiet on all 15, and never put a PROVEN label
+on a belief that still held. The breaks it caught are the leaky cache (proven
+by a probe test), the dropped owner filter, the moved pricing file, status
+moves that skip steps, unsalted password hashing and negative prices. Most
+misses are subtle behaviour breaks, an off-by-one, SQLite's `1` compared to
+`true` and fractional paise, that a 7B model reads past. A stronger model does
+better: in gate 1, Gemini 4 Hydrogen judged 20 of 20 pairs right.
 
 The breaks include an orders cache keyed by URL only, an order lookup that
 drops the owner filter, an off-by-one in the open-order limit, a sold-out
@@ -427,7 +443,8 @@ GenHacks asks for every library, API and AI tool to be credited.
   build this project**, including the code, tests, benchmark fixtures and
   this README
 - [Ollama](https://ollama.com/): runs a local model for free; default
-  [Qwen2.5-Coder](https://ollama.com/library/qwen2.5-coder) 7B (Alibaba Qwen team)
+  [Qwen2.5-Coder](https://ollama.com/library/qwen2.5-coder) 7B (Alibaba Qwen team);
+  the benchmark above ran [Qwen2.5](https://ollama.com/library/qwen2.5) 7B Instruct
 - [Gemini API](https://ai.google.dev/) (Google): Gemini 3.8 Flash and Gemini 4
   Hydrogen as judge and extractor on the free tier
 - [Claude API](https://platform.claude.com/) (Anthropic): Claude Opus 5.5

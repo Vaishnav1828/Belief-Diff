@@ -68,7 +68,7 @@ Every verdict says how sure it is: **PROVEN BROKEN** (a probe test), **BROKEN** 
 ### Accomplishments that we're proud of
 
 - **Gate 1:** the judge got **20 of 20** belief/diff pairs right with **0 false alarms** on the harmless twins (Gemini 4 Hydrogen).
-- **Benchmark:** on 15 quiet agent mistakes, the demo app's own tests catch **1 of 15**. BENCH_SENTENCE
+- **Benchmark:** on 15 quiet agent mistakes, the demo app's own tests catch **1 of 15**. Belief Diff, on a free **7B model running on a CPU** (Qwen2.5 7B through Ollama, no API key), caught **6 of 15**, proved the cache leak with a probe test, and raised **no alarm on any of the 15 harmless twins**. It never put a PROVEN label on a belief that still held. Every case is in `demo/benchmark/RESULTS.md`.
 - The demo runs end to end on a **free local model**: PROVEN BROKEN with a real failing assertion, a static BROKEN, and an honest LIKELY WEAKENED.
 - One click turns the proof into a permanent regression test.
 
@@ -88,7 +88,7 @@ Every verdict says how sure it is: **PROVEN BROKEN** (a probe test), **BROKEN** 
 ### Built with: AI tools and APIs (credited as GenHacks requires)
 
 - **Claude Code** (Anthropic): Belief Diff integrates with its hooks, and it was used as an AI coding assistant to build this project, including the code, tests, benchmark fixtures, README and this write-up.
-- **Ollama** with **Qwen2.5-Coder 7B** (Alibaba Qwen team): the free local judge, extractor and probe writer.
+- **Ollama** with **Qwen2.5-Coder 7B** and **Qwen2.5 7B Instruct** (Alibaba Qwen team): the free local judge, extractor and probe writer, and the model for the benchmark run.
 - **Gemini API** (Google): Gemini 3.8 Flash and Gemini 4 Hydrogen on the free tier, for gate 1.
 - **Claude API** (Anthropic): Claude Opus 5.5 as an optional judge and extractor.
 - Libraries: ollama-js, @google/genai, @anthropic-ai/sdk, Zod, jsdiff, React, Vite, Vitest, Express, tsx, Node's `node:sqlite`, Git, GitHub Actions.
