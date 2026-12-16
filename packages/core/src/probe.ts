@@ -239,6 +239,8 @@ export interface ProbeInput {
   example?: { path: string; content: string; imports?: ProbeImport[] };
   packageJson?: string;
   /** When a first attempt failed on the checkpoint: its code and output. */
+  /** A code outline the probe should follow (from a lead). */
+  outline?: string;
   /**
    * A previous attempt and what went wrong: it failed on the checkpoint
    * (so it was wrong), or it passed on the new code too (so it missed the change).
@@ -251,6 +253,9 @@ export function renderProbePrompt(input: ProbeInput, opts: { compact?: boolean }
   parts.push(`<belief kind="${input.belief.kind}">${input.belief.text}</belief>`);
   parts.push(`<reviewer_verdict verdict="${input.verdict.verdict}">${input.verdict.reason}</reviewer_verdict>`);
   if (input.verdict.counterexample) parts.push(`<counterexample>${input.verdict.counterexample}</counterexample>`);
+  if (input.outline) {
+    parts.push(`<test_outline>\nWrite the test by filling in this outline. Keep the steps, their order and the final assertion.\n${input.outline}\n</test_outline>`);
+  }
   parts.push(`<probe_file path="${input.target.path}">${RUNNER_NOTES[input.target.runner]}</probe_file>`);
   if (input.packageJson) parts.push(`<file path="package.json">\n${input.packageJson}\n</file>`);
   if (input.example) {
@@ -281,7 +286,7 @@ export function renderProbePrompt(input: ProbeInput, opts: { compact?: boolean }
   if (input.retry?.kind === "passed_after") {
     const at = input.verdict.evidence.find((e) => e.side === "after");
     parts.push(
-      `<previous_attempt>\nThis probe passed on the checkpoint, which is good, but it PASSED on the new code too, so it does not test what the change did. Keep what made it pass on the checkpoint (the same helpers, users and setup), and change the steps to follow the counterexample exactly` +
+      `<previous_attempt>\nThis probe passed on the checkpoint, which is good, but it PASSED on the new code too, so it does not test what the change did. Keep what made it pass on the checkpoint (the same helpers, users and setup), and change the steps to follow the ${input.outline ? "outline" : "counterexample"} exactly, in one test case` +
         (at ? `, so that the test goes through the changed code: ${at.file} line ${at.line}: ${at.snippet}` : "") +
         `.\n<code>\n${input.retry.code}\n</code>\n</previous_attempt>`,
     );
@@ -486,7 +491,8 @@ export interface ProveInput {
   baseline: string;
   current: string;
   changes: FileChange[];
-  context?: { path: string; content: string }[];
+  context?: { path: string; content: string }[];  /** A code outline the probe should follow (from a lead). */
+  outline?: string;
 }
 
 /** Write a probe for a belief the judge thinks broke, and run it before and after. */
@@ -528,6 +534,7 @@ export async function proveBelief(cwd: string, input: ProveInput, opts: ProveOpt
             context: input.context,
             example,
             packageJson: pkg ?? undefined,
+            outline: input.outline,
             retry,
           },
           opts.provider,

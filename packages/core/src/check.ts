@@ -48,6 +48,8 @@ export interface CheckOptions {
   /** Most probes written in one check. Each takes one or two model calls. */
   maxProbes?: number;
   probeSettings?: ProbeSettings;
+  /** Check these belief ids again even if this code was checked before (new model calls). */
+  recheck?: number[];
   /** Called as each belief finishes, for progress output. */
   onResult?: (r: BeliefResult) => void;
   /** Called before slow steps, for progress output. */
@@ -188,7 +190,7 @@ export async function runCheck(cwd: string, store: BeliefStore, opts: CheckOptio
         finish({ belief, skipped: "not touched by the change" });
         continue;
       }
-      const cached = store.cachedVerdict(belief.id, baseline, current);
+      const cached = opts.recheck?.includes(belief.id) ? undefined : store.cachedVerdict(belief.id, baseline, current);
       if (cached) {
         finish({
           belief,
@@ -246,7 +248,7 @@ export async function runCheck(cwd: string, store: BeliefStore, opts: CheckOptio
         sandbox ??= new ProbeSandbox(cwd);
         const result = await proveBelief(
           cwd,
-          { belief, verdict: claim, baseline, current, changes, context },
+          { belief, verdict: claim, baseline, current, changes, context, outline: strongLead.outline },
           { provider, settings: opts.probeSettings, sandbox },
         );
         leadProbe = store.addProbe({ beliefId: belief.id, baselineSha: baseline, currentSha: current, ...result });
@@ -293,7 +295,7 @@ export async function runCheck(cwd: string, store: BeliefStore, opts: CheckOptio
       sandbox ??= new ProbeSandbox(cwd);
       const result = await proveBelief(
         cwd,
-        { belief, verdict: probeVerdict, baseline, current, changes, context },
+        { belief, verdict: probeVerdict, baseline, current, changes, context, outline: lead?.outline },
         { provider, settings: opts.probeSettings, sandbox },
       );
       const probe = store.addProbe({ beliefId: belief.id, baselineSha: baseline, currentSha: current, ...result });

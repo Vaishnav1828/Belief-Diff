@@ -238,6 +238,21 @@ describe.skipIf(!installed)("the lunch demo when the small model says everything
     expect(leadsOf("Sold-out")).toEqual([]);
   });
 
+  it("bd check --again re-checks just the named belief; the rest come from the cache", async () => {
+    const before = run.provider.prompts.length;
+    const store = BeliefStore.open(run.repo);
+    try {
+      const again = await runCheck(run.repo, store, { provider: run.provider, recheck: [1] });
+      const fresh = run.provider.prompts.slice(before);
+      expect(fresh.length).toBeGreaterThan(0);
+      expect(fresh.every((p) => p.user.includes('">Students'))).toBe(true);
+      expect(again.results.find((r) => r.belief.id === 1)?.source).toBe("probe");
+      expect(again.results.filter((r) => r.belief.id !== 1 && r.verdict).every((r) => r.cached)).toBe(true);
+    } finally {
+      store.close();
+    }
+  });
+
   it("tells the probe writer how to import the test helpers from tests/beliefs/", () => {
     const probe = run.provider.prompts.find((p) => p.system.startsWith("You write probe tests"))!;
     expect(probe.user).toContain('tests/helpers.js: import from "../helpers.js"');
@@ -247,6 +262,8 @@ describe.skipIf(!installed)("the lunch demo when the small model says everything
     expect(probe.user).toContain("export const SEED_USERS");
     expect(probe.system).toContain("Never invent emails");
     expect(probe.user).toContain("does not contain the id of A's item");
+    expect(probe.user).toContain("<test_outline>");
+    expect(probe.user).toContain("// 2. user A requests the cached route");
     // The example is the test closest to the belief, and a probe that missed the change is told so.
     expect(probe.user).toContain('<existing_test path="tests/orders.test.js">');
     const missed = run.provider.prompts.filter((p) => p.system.startsWith("You write probe tests"))[2]!;

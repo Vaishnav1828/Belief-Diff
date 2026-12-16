@@ -27,6 +27,11 @@ export interface Lead {
   scenario: string;
   /** For env-config: the constant that moved to the environment. */
   symbol?: string;
+  /**
+   * The shape of a probe test for this lead, as a code outline with blanks.
+   * Code models follow an outline far more closely than steps in prose.
+   */
+  outline?: string;
 }
 
 interface Line {
@@ -76,11 +81,22 @@ function cacheLead(path: string, added: Line[]): Lead | undefined {
     file: path,
     evidence: { file: path, side: "after", line: best.at.line, snippet: best.at.text.trim() },
     summary: `A new cache in ${path} is keyed by \`${best.key}\`, which doesn't include the user, so one user's cached response can be served to another.`,
+    outline: CACHE_OUTLINE,
     scenario:
       `Two different users make the same request one after the other, within the cache's lifetime. The cache in ${path} is keyed by \`${best.key}\`, which is the same for both, so the second user gets the first user's cached response (their data). ` +
       `As a test: (1) user A creates something of their own, (2) user A requests the cached route, (3) user B, a different existing user, requests the same URL, (4) assert that B's response does not contain the id of A's item.`,
   };
 }
+
+const CACHE_OUTLINE = `One test case, every step in this order, in ONE running app (start it fresh for this test):
+  // 1. user A creates something of their own, through the app
+  const created = /* user A creates an item, e.g. an order */;
+  // 2. user A requests the cached route; this fills the cache
+  await /* user A GETs the route the cache is on */;
+  // 3. user B, a different existing user, requests the SAME url
+  const seen = /* user B GETs the same route */;
+  // 4. B must not get A's item: compare ids, with a plain-words message
+  expect(/* the ids in seen's body */, "B got A's item " + /* created id */).not.toContain(/* created id */);`;
 
 const CONST_DEF = /\b(?:const|let|var)\s+([A-Z][A-Z0-9_]*)\s*=\s*(.*)$/;
 
