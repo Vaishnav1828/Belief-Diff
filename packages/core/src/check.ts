@@ -2,6 +2,7 @@ import type { BeliefKind, BeliefStatus } from "./belief.js";
 import type { FileChange } from "./diff.js";
 import { changedFiles, readAt, snapshot, type ChangedFile } from "./git.js";
 import { judgeBelief, type Verdict } from "./judge.js";
+import { findLeads, leadsFor, probeWorthy, type Lead } from "./leads.js";
 import { PROBE_KINDS, ProbeSandbox, proveBelief, type ProbeSettings } from "./probe.js";
 import { getProvider } from "./provider.js";
 import type { Provider } from "./providers/types.js";
@@ -47,6 +48,8 @@ export interface CheckOptions {
   /** Most probes written in one check. Each takes one or two model calls. */
   maxProbes?: number;
   probeSettings?: ProbeSettings;
+  /** Check these belief ids again even if this code was checked before (new model calls). */
+  recheck?: number[];
   /** Called as each belief finishes, for progress output. */
   onResult?: (r: BeliefResult) => void;
   /** Called before slow steps, for progress output. */
@@ -161,6 +164,10 @@ export async function runCheck(cwd: string, store: BeliefStore, opts: CheckOptio
   let judged = 0;
   let probed = 0;
   let sandbox: ProbeSandbox | undefined;
+  /** undefined: not tried yet; null: loaded (or nothing to load); a string: why it failed. */
+  let warmUp: string | null | undefined;
+  // Pattern-scan the whole change once for spots where beliefs usually break (no model).
+  const leads = findLeads(await buildChanges(cwd, baseline, current, changed));
 
   const beliefs = store
     .activeBeliefs()
@@ -183,7 +190,7 @@ export async function runCheck(cwd: string, store: BeliefStore, opts: CheckOptio
         finish({ belief, skipped: "not touched by the change" });
         continue;
       }
-      const cached = store.cachedVerdict(belief.id, baseline, current);
+      const cached = opts.recheck?.includes(belief.id) ? undefined : store.cachedVerdict(belief.id, baseline, current);
       if (cached) {
         finish({
           belief,
@@ -205,34 +212,98 @@ export async function runCheck(cwd: string, store: BeliefStore, opts: CheckOptio
       }
       judged++;
       const provider = opts.provider ?? getProvider();
+      // Load a local model once, up front: the first call shows progress
+      // instead of sitting silent, and if the model can't be reached every
+      // belief reports that one error without trying again.
+      if (warmUp === undefined) {
+        warmUp = null;
+        if (provider.warmUp) {
+          opts.onProgress?.(`  loading ${provider.modelFor("judge")}...`);
+          try {
+            await provider.warmUp("judge");
+          } catch (err) {
+            warmUp = (err as Error).message;
+          }
+        }
+      }
+      if (warmUp) {
+        finish({ belief, error: warmUp });
+        continue;
+      }
       let verdict: Verdict;
       const changes = await buildChanges(cwd, baseline, current, files);
       const context = await buildContext(cwd, current, belief, changedPaths);
+      const beliefLeads = leadsFor(belief, leads).filter((l) => files.some((f) => f.path === l.file));
+      const strongLead = beliefLeads.find(probeWorthy);
+      const canProbe = PROBE_KINDS.includes(belief.kind);
+
+      // Small local models are slow (minutes a call on a laptop), so a strong
+      // lead goes straight to a probe test: if it proves the break, the judge
+      // call is skipped. If not, the judge decides as usual.
+      let leadProbe: StoredProbe | undefined;
+      if (provider.smallModel && strongLead && canProbe && probed < maxProbes) {
+        probed++;
+        opts.onProgress?.(`  #${belief.id} ${strongLead.file} has a ${strongLead.kind} lead: writing a probe test first...`);
+        const claim = leadVerdict(strongLead);
+        sandbox ??= new ProbeSandbox(cwd);
+        const result = await proveBelief(
+          cwd,
+          { belief, verdict: claim, baseline, current, changes, context, outline: strongLead.outline },
+          { provider, settings: opts.probeSettings, sandbox },
+        );
+        leadProbe = store.addProbe({ beliefId: belief.id, baselineSha: baseline, currentSha: current, ...result });
+        if (result.outcome === "proven") {
+          finish({ belief, verdict: { ...claim, verdict: "broken" }, source: "probe", probe: leadProbe });
+          continue;
+        }
+      }
+
       try {
-        verdict = await judgeBelief({ belief: { text: belief.text, kind: belief.kind }, changes, context }, { provider });
+        verdict = await judgeBelief(
+          { belief: { text: belief.text, kind: belief.kind }, changes, context, leads: beliefLeads },
+          { provider },
+        );
       } catch (err) {
         finish({ belief, error: (err as Error).message });
         continue;
       }
-      const wantsProbe =
-        (verdict.verdict === "broken" || verdict.verdict === "weakened") &&
-        PROBE_KINDS.includes(belief.kind) &&
-        probed < maxProbes;
+      const judgeFlagged = verdict.verdict === "broken" || verdict.verdict === "weakened";
+      if (leadProbe) {
+        // The lead's probe already ran and didn't prove it; don't spend another.
+        finish({ belief, verdict, source: "judge", probe: judgeFlagged ? leadProbe : undefined });
+        continue;
+      }
+      // A strong lead gets a probe even when the judge says it holds: a test
+      // that passes before and fails after is proof either way, and small
+      // models miss leaks like a cache keyed without the user.
+      const lead = judgeFlagged ? undefined : strongLead;
+      // Weakened because a value now comes from the environment: a test runs at
+      // the default, where the belief still holds, so a probe can't show it.
+      const settingOnly = verdict.verdict === "weakened" && beliefLeads.some((l) => l.kind === "env-config");
+      const wantsProbe = (judgeFlagged || lead !== undefined) && !settingOnly && canProbe && probed < maxProbes;
       if (!wantsProbe) {
         finish({ belief, verdict, source: "judge" });
         continue;
       }
       probed++;
-      opts.onProgress?.(`  #${belief.id} writing a probe test and running it before and after...`);
+      opts.onProgress?.(
+        lead
+          ? `  #${belief.id} the judge says it holds, but ${lead.file} has a ${lead.kind} lead: writing a probe test to check...`
+          : `  #${belief.id} writing a probe test and running it before and after...`,
+      );
+      const probeVerdict = lead ? leadVerdict(lead) : verdict;
       sandbox ??= new ProbeSandbox(cwd);
       const result = await proveBelief(
         cwd,
-        { belief, verdict, baseline, current, changes, context },
+        { belief, verdict: probeVerdict, baseline, current, changes, context, outline: lead?.outline },
         { provider, settings: opts.probeSettings, sandbox },
       );
       const probe = store.addProbe({ beliefId: belief.id, baselineSha: baseline, currentSha: current, ...result });
       if (result.outcome === "proven") {
-        finish({ belief, verdict: { ...verdict, verdict: "broken" }, source: "probe", probe });
+        finish({ belief, verdict: { ...probeVerdict, verdict: "broken" }, source: "probe", probe });
+      } else if (lead) {
+        // The lead didn't reproduce, so the judge's "holds" stands.
+        finish({ belief, verdict, source: "judge" });
       } else {
         finish({ belief, verdict, source: "judge", probe });
       }
@@ -241,6 +312,18 @@ export async function runCheck(cwd: string, store: BeliefStore, opts: CheckOptio
     await sandbox?.dispose();
   }
   return { baseline, current, changed, results };
+}
+
+/** What a lead claims, in verdict form, for the probe writer (and the card, if the probe proves it). */
+function leadVerdict(lead: Lead): Verdict {
+  return {
+    held_before: true,
+    verdict: "broken",
+    confidence: "medium",
+    evidence: [lead.evidence],
+    reason: lead.summary,
+    counterexample: lead.scenario,
+  };
 }
 
 /** Beliefs that belong on the card: broken first, then weakened; high criticality first within each. */

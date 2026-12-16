@@ -119,16 +119,84 @@ export async function probeTarget(
   return { runner, path: `${dir}/belief-${belief.id}-${slug(belief.text)}${ext}` };
 }
 
+/** A file the example test imports, with the specifier the probe should use to import it. */
+export interface ProbeImport {
+  path: string;
+  /** Relative import from the probe's own folder, for example "../helpers.js". */
+  specifier: string;
+  /** Contents for test helpers, so the model can call them correctly. Left out for app code. */
+  content?: string;
+}
+
 /** An existing test in the repo, shown to the model so the probe matches the repo's style. */
-async function exampleTest(cwd: string, sha: string, exclude: string): Promise<{ path: string; content: string } | undefined> {
-  const files = (await listFiles(cwd, sha)).filter(
-    (f) => /\.(test|spec)\.[cm]?[jt]sx?$/.test(f) && !f.includes("node_modules/") && f !== exclude,
+async function exampleTest(
+  cwd: string,
+  sha: string,
+  target: ProbeTarget,
+  hints: { belief?: string; changed?: string[] } = {},
+): Promise<{ path: string; content: string; imports: ProbeImport[] } | undefined> {
+  const files = await listFiles(cwd, sha);
+  const tests = files.filter(
+    (f) => /\.(test|spec)\.[cm]?[jt]sx?$/.test(f) && !f.includes("node_modules/") && f !== target.path,
   );
-  // Prefer a test that isn't itself a pinned probe.
-  const pick = files.find((f) => !f.includes("/beliefs/")) ?? files[0];
+  // Prefer a test that isn't itself a pinned probe, and the one closest to the
+  // belief: named after a changed file (orders.js -> orders.test.js), then
+  // sharing the belief's words. Small models copy the example closely.
+  const stems = (hints.changed ?? []).map((p) => posix.basename(p).replace(/\.[^.]+$/, "").toLowerCase());
+  const words = (hints.belief ?? "").toLowerCase().match(/[a-z]{4,}/g) ?? [];
+  const score = (f: string) => {
+    const name = posix.basename(f).toLowerCase();
+    return (
+      (f.includes("/beliefs/") ? -10 : 0) +
+      (stems.some((s) => name.startsWith(`${s}.`)) ? 5 : 0) +
+      words.filter((w) => name.includes(w) || name.includes(w.replace(/s$/, ""))).length
+    );
+  };
+  const pick = [...tests].sort((a, b) => score(b) - score(a))[0];
   if (!pick) return undefined;
   const content = await readAt(cwd, sha, pick);
-  return content === null ? undefined : { path: pick, content: content.slice(0, 6000) };
+  if (content === null) return undefined;
+  return { path: pick, content: content.slice(0, 6000), imports: await probeImports(cwd, sha, pick, content, target, files) };
+}
+
+/**
+ * The example test's relative imports, re-pointed from the probe's folder.
+ * Small models copy the example's "./helpers.js" into a probe that lives one
+ * folder deeper; spelling out "../helpers.js" (and showing the helper) fixes
+ * most probes that failed on the checkpoint for a bad import.
+ */
+export async function probeImports(
+  cwd: string,
+  sha: string,
+  examplePath: string,
+  exampleContent: string,
+  target: ProbeTarget,
+  files: string[],
+): Promise<ProbeImport[]> {
+  const imports: ProbeImport[] = [];
+  const seen = new Set<string>([examplePath]);
+  const probeDir = posix.dirname(target.path);
+  const testDir = posix.dirname(examplePath);
+  let shown = 0;
+  const visit = async (fromPath: string, content: string, depth: number) => {
+    for (const m of content.matchAll(/(?:from\s+|import\s*\(\s*|import\s+)["'](\.{1,2}\/[^"']+)["']/g)) {
+      const path = posix.normalize(posix.join(posix.dirname(fromPath), m[1]!));
+      if (seen.has(path) || !files.includes(path)) continue;
+      seen.add(path);
+      let specifier = posix.relative(probeDir, path);
+      if (!specifier.startsWith(".")) specifier = `./${specifier}`;
+      const isTestCode = path.startsWith(`${testDir}/`) || /(^|\/)(tests?|__tests__)\//.test(path);
+      // Show test helpers, and the files they import (where seed users and fixtures live),
+      // so the model uses data that exists instead of inventing it.
+      const show = (isTestCode || depth > 0) && shown < 4;
+      const text = show ? ((await readAt(cwd, sha, path)) ?? undefined) : undefined;
+      if (text !== undefined) shown++;
+      imports.push({ path, specifier, content: text?.slice(0, 6000) });
+      if (isTestCode && depth === 0 && text) await visit(path, text, depth + 1);
+    }
+  };
+  await visit(examplePath, exampleContent, 0);
+  return imports;
 }
 
 // Writing the probe
@@ -148,6 +216,9 @@ The test must pass when the belief is true and fail when it is false. It will be
 Rules:
 - Test the belief itself, not the diff. Write it so it would catch any change that breaks the belief, not only this one.
 - Follow the counterexample when there is one: set up the exact situation it describes (for example, two different users making requests one after the other against the same running app) and assert what the belief says should happen.
+- If test helpers are shown (<test_helper>), use them to start the app and log in, the way the existing test does, and import them with the path given in <imports_from_probe>.
+- Use only users, ids and data that already exist: the ones the existing test uses, or the seed data shown. Never invent emails, names or ids.
+- Every assertion must hold on the checkpoint. Check ids you created yourself in the test (for example: user B's list must not contain the id of the order user A just placed), not that two lists differ or that an error response is empty.
 - Import the project's code with relative paths from the probe's own location. Use only Node built-ins and packages the project already depends on.
 - No network except localhost. If you start a server, listen on port 0 and close it at the end. Use in-memory or temporary databases and temp folders, never the developer's real data.
 - Keep it short: one to three test cases. Write assertion messages in plain words that say what went wrong, such as "student A got student B's order 42".
@@ -165,34 +236,66 @@ export interface ProbeInput {
   target: ProbeTarget;
   /** Unchanged files the code under test depends on. */
   context?: { path: string; content: string }[];
-  example?: { path: string; content: string };
+  example?: { path: string; content: string; imports?: ProbeImport[] };
   packageJson?: string;
   /** When a first attempt failed on the checkpoint: its code and output. */
-  retry?: { code: string; output: string };
+  /** A code outline the probe should follow (from a lead). */
+  outline?: string;
+  /**
+   * A previous attempt and what went wrong: it failed on the checkpoint
+   * (so it was wrong), or it passed on the new code too (so it missed the change).
+   */
+  retry?: { code: string; output: string; kind?: "failed_before" | "passed_after" };
 }
 
-export function renderProbePrompt(input: ProbeInput): string {
+export function renderProbePrompt(input: ProbeInput, opts: { compact?: boolean } = {}): string {
   const parts: string[] = [];
   parts.push(`<belief kind="${input.belief.kind}">${input.belief.text}</belief>`);
   parts.push(`<reviewer_verdict verdict="${input.verdict.verdict}">${input.verdict.reason}</reviewer_verdict>`);
   if (input.verdict.counterexample) parts.push(`<counterexample>${input.verdict.counterexample}</counterexample>`);
+  if (input.outline) {
+    parts.push(`<test_outline>\nWrite the test by filling in this outline. Keep the steps, their order and the final assertion.\n${input.outline}\n</test_outline>`);
+  }
   parts.push(`<probe_file path="${input.target.path}">${RUNNER_NOTES[input.target.runner]}</probe_file>`);
   if (input.packageJson) parts.push(`<file path="package.json">\n${input.packageJson}\n</file>`);
-  if (input.example) parts.push(`<existing_test path="${input.example.path}">\n${input.example.content}\n</existing_test>`);
+  if (input.example) {
+    parts.push(`<existing_test path="${input.example.path}">\n${input.example.content}\n</existing_test>`);
+    const imports = input.example.imports ?? [];
+    if (imports.length > 0) {
+      parts.push(
+        `<imports_from_probe>\nThe probe lives in ${posix.dirname(input.target.path)}/, not next to the existing test, so import these with the paths given here:\n` +
+          imports.map((i) => `- ${i.path}: import from "${i.specifier}"`).join("\n") +
+          `\n</imports_from_probe>`,
+      );
+      for (const i of imports) {
+        if (i.content) parts.push(`<test_helper path="${i.path}" import_from_probe="${i.specifier}">\n${i.content}\n</test_helper>`);
+      }
+    }
+  }
   for (const change of input.changes) {
     parts.push(`<changed_file path="${change.path}">`);
-    parts.push(change.before === null ? "<checkpoint>(file did not exist)</checkpoint>" : `<checkpoint>\n${numbered(change.before)}\n</checkpoint>`);
+    if (change.before === null) parts.push("<checkpoint>(file did not exist)</checkpoint>");
+    // Compact (small models): the diff alone, which keeps the prompt short enough for a 7B model to follow.
+    else if (!opts.compact) parts.push(`<checkpoint>\n${numbered(change.before)}\n</checkpoint>`);
     parts.push(`<diff>\n${unifiedDiff(change)}</diff>`);
     parts.push(`</changed_file>`);
   }
   for (const ctx of input.context ?? []) {
     parts.push(`<unchanged_file path="${ctx.path}">\n${ctx.content}\n</unchanged_file>`);
   }
-  if (input.retry) {
+  if (input.retry?.kind === "passed_after") {
+    const at = input.verdict.evidence.find((e) => e.side === "after");
     parts.push(
-      `<previous_attempt>\nThis probe FAILED on the checkpoint code, where the belief held, so it is wrong. Fix the test (not the belief) so it passes on the checkpoint and still checks the belief.\n<code>\n${input.retry.code}\n</code>\n<output>\n${input.retry.output}\n</output>\n</previous_attempt>`,
+      `<previous_attempt>\nThis probe passed on the checkpoint, which is good, but it PASSED on the new code too, so it does not test what the change did. Keep what made it pass on the checkpoint (the same helpers, users and setup), and change the steps to follow the ${input.outline ? "outline" : "counterexample"} exactly, in one test case` +
+        (at ? `, so that the test goes through the changed code: ${at.file} line ${at.line}: ${at.snippet}` : "") +
+        `.\n<code>\n${input.retry.code}\n</code>\n</previous_attempt>`,
+    );
+  } else if (input.retry) {
+    parts.push(
+      `<previous_attempt>\nThis probe FAILED on the checkpoint code, where the belief held, so it is wrong. Fix the test (not the belief) so it passes on the checkpoint and still checks the belief. Read the error: a failed login or lookup means the test used a user or id that doesn't exist, so use the ones from the existing test or the seed data.\n<code>\n${input.retry.code}\n</code>\n<output>\n${input.retry.output}\n</output>\n</previous_attempt>`,
     );
   }
+
   return parts.join("\n");
 }
 
@@ -201,7 +304,34 @@ function stripFences(code: string): string {
   return (m ? m[1]! : code).trim() + "\n";
 }
 
+const SMALL_MODEL_REPLY = `
+
+Reply with the complete test file in one \`\`\`js code block, and nothing else in the block. After the block, write one line that starts with "CHECKS:" and says in plain words what the test asserts.`;
+
+/** The test file from a plain-text reply: the longest fenced block, or the whole reply if it has none. */
+export function parseProbeReply(reply: string): ProbeCode {
+  const blocks = [...reply.matchAll(/```[a-zA-Z]*[ \t]*\r?\n([\s\S]*?)```/g)].map((m) => m[1]!);
+  const code = blocks.sort((a, b) => b.length - a.length)[0] ?? reply;
+  if (!/\b(test|it)\s*\(/.test(code)) throw new Error("The model's reply had no test in it.");
+  const checks =
+    /^\s*CHECKS:\s*(.+)$/im.exec(reply)?.[1] ??
+    /\b(?:it|test)\s*\(\s*["'`]([^"'`]+)["'`]/.exec(code)?.[1] ??
+    "the belief";
+  return { code: code.trim() + "\n", checks: checks.trim() };
+}
+
 export async function writeProbe(input: ProbeInput, provider: Provider): Promise<ProbeCode> {
+  // Small local models write code far better as plain text than as an
+  // escaped JSON string: qwen2.5-coder:7b looped inside the JSON until
+  // Ollama aborted it ("token repeat limit reached").
+  if (provider.smallModel && provider.generateText) {
+    const reply = await provider.generateText({
+      role: "judge",
+      system: SYSTEM.replace(/\n- Return the complete file in "code", with no Markdown fences\.$/, "") + SMALL_MODEL_REPLY,
+      user: renderProbePrompt(input, { compact: true }),
+    });
+    return parseProbeReply(reply);
+  }
   const out = await provider.generate({
     role: "judge",
     system: SYSTEM,
@@ -298,7 +428,8 @@ function exec(cmd: string, args: string[], cwd: string, shell: boolean, timeoutM
   return new Promise((resolve) => {
     let output = "";
     let timedOut = false;
-    const child = spawn(cmd, args, {
+    // A shell gets one command line: Node warns (DEP0190) when it gets an args array.
+    const child = spawn(shell ? [cmd, ...args].join(" ") : cmd, shell ? [] : args, {
       cwd,
       shell,
       windowsHide: true,
@@ -360,7 +491,8 @@ export interface ProveInput {
   baseline: string;
   current: string;
   changes: FileChange[];
-  context?: { path: string; content: string }[];
+  context?: { path: string; content: string }[];  /** A code outline the probe should follow (from a lead). */
+  outline?: string;
 }
 
 /** Write a probe for a belief the judge thinks broke, and run it before and after. */
@@ -369,45 +501,74 @@ export async function proveBelief(cwd: string, input: ProveInput, opts: ProveOpt
   const target = await probeTarget(cwd, input.baseline, input.belief, settings);
   const ownSandbox = !opts.sandbox;
   const sandbox = opts.sandbox ?? new ProbeSandbox(cwd);
-  const maxAttempts = opts.maxAttempts ?? 2;
+  // Small local models get one more try: their replies break off more often.
+  const maxAttempts = opts.maxAttempts ?? (opts.provider.smallModel ? 3 : 2);
   const pkg = await readAt(cwd, input.baseline, "package.json");
-  const example = await exampleTest(cwd, input.baseline, target.path);
+  const example = await exampleTest(cwd, input.baseline, target, {
+    belief: input.belief.text,
+    changed: input.changes.map((c) => c.path),
+  });
+  // A small model's probe that passes on both sides often just missed the
+  // changed code (it tested GET /orders/:id when the cache was on GET /orders),
+  // so it gets another try with that said. Hosted models keep "not confirmed".
+  const retryIfMissed = opts.provider.smallModel === true;
   let probe: ProbeCode | undefined;
   let before: ProbeRun | undefined;
+  let after: ProbeRun | undefined;
+  /** The last probe that passed on the checkpoint, kept in case a later try is worse. */
+  let valid: { probe: ProbeCode; before: ProbeRun; after: ProbeRun } | undefined;
+  let retry: ProbeInput["retry"];
   let attempts = 0;
   try {
+    let writeError: unknown;
     while (attempts < maxAttempts) {
       attempts++;
-      probe = await writeProbe(
-        {
-          belief: input.belief,
-          verdict: input.verdict,
-          changes: input.changes,
-          target,
-          context: input.context,
-          example,
-          packageJson: pkg ?? undefined,
-          retry: probe && before ? { code: probe.code, output: before.output } : undefined,
-        },
-        opts.provider,
-      );
+      let next: ProbeCode;
+      try {
+        next = await writeProbe(
+          {
+            belief: input.belief,
+            verdict: input.verdict,
+            changes: input.changes,
+            target,
+            context: input.context,
+            example,
+            packageJson: pkg ?? undefined,
+            outline: input.outline,
+            retry,
+          },
+          opts.provider,
+        );
+      } catch (err) {
+        // A reply that broke off or had no test in it: try again, it costs one call.
+        writeError = err;
+        continue;
+      }
+      probe = next;
+      after = undefined;
       before = await runProbeAt(sandbox, input.baseline, target, probe.code, settings);
-      if (before.passed) break;
+      if (!before.passed) {
+        retry = { kind: "failed_before", code: probe.code, output: before.output };
+        continue;
+      }
+      after = await runProbeAt(sandbox, input.current, target, probe.code, settings);
+      valid = { probe, before, after };
+      if (!after.passed || !retryIfMissed) break;
+      retry = { kind: "passed_after", code: probe.code, output: after.output };
     }
-    if (!probe || !before) throw new Error("No probe was written.");
-    if (!before.passed) {
-      return { outcome: "invalid", path: target.path, code: probe.code, checks: probe.checks, before, attempts };
+    if (valid) {
+      return {
+        outcome: valid.after.passed ? "not_reproduced" : "proven",
+        path: target.path,
+        code: valid.probe.code,
+        checks: valid.probe.checks,
+        before: valid.before,
+        after: valid.after,
+        attempts,
+      };
     }
-    const after = await runProbeAt(sandbox, input.current, target, probe.code, settings);
-    return {
-      outcome: after.passed ? "not_reproduced" : "proven",
-      path: target.path,
-      code: probe.code,
-      checks: probe.checks,
-      before,
-      after,
-      attempts,
-    };
+    if (!probe || !before) throw writeError ?? new Error("No probe was written.");
+    return { outcome: "invalid", path: target.path, code: probe.code, checks: probe.checks, before, attempts };
   } catch (err) {
     return {
       outcome: "error",

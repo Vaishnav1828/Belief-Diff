@@ -31,7 +31,7 @@ const HELP = `bd: Belief Diff, know what changed in what you know.
                        add a belief you hold (kinds: ${BeliefKind.options.join(", ")})
   bd list              show your beliefs and their status
   bd mute <id>         stop checking a belief (bd unmute <id> to undo)
-  bd check [--max N] [--no-probes]
+  bd check [--max N] [--no-probes] [--again ID,...]
                        check beliefs against what changed since the checkpoint
   bd card              show the last check's results again, no model calls
   bd dashboard [--port N]
@@ -184,7 +184,10 @@ async function cmdAccept(cwd: string, args: string[]): Promise<number> {
 }
 
 async function cmdCheck(cwd: string, args: string[]): Promise<number> {
-  const { values } = parseArgs({ args, options: { max: { type: "string" }, "no-probes": { type: "boolean" } } });
+  const { values } = parseArgs({
+    args,
+    options: { max: { type: "string" }, "no-probes": { type: "boolean" }, again: { type: "string" } },
+  });
   const root = await rootOrExplain(cwd);
   const store = openStore(root);
   try {
@@ -199,12 +202,14 @@ async function cmdCheck(cwd: string, args: string[]): Promise<number> {
     const result = await runCheck(root, store, {
       provider,
       maxJudged: values.max ? Number(values.max) : config.maxJudged,
+      recheck: values.again ? values.again.split(",").map((x) => parseId(x.trim())) : undefined,
       probes: values["no-probes"] ? false : config.probes,
       maxProbes: config.maxProbes,
       probeSettings: config.probe,
       onProgress: out,
       onResult: (r) => {
         if (r.verdict && !r.cached) out(`  #${r.belief.id} ${r.verdict.verdict} (${r.source})`);
+        else if (r.error) out(`  #${r.belief.id} not decided: ${r.error}`);
       },
     });
     out("");

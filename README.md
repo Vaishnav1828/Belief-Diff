@@ -154,6 +154,10 @@ Use `--provider gemini` instead of `ollama` if you have a Gemini key (see
   "Ben got Asha's order"), the moved file (**BROKEN**, no model needed) and
   the limit (**LIKELY WEAKENED**). It makes about six model calls, well inside
   a free Gemini key's daily limit.
+- On Ollama each model call takes a few minutes on a laptop, so the check
+  takes about 10 to 15 minutes. Results are saved: `bd card` and
+  `bd dashboard` show them again instantly, and `bd check --again 1`
+  re-checks only belief #1.
 - `bd dashboard` opens the card in your browser. **Fix** starts Claude Code
   on a repair prompt (or shows the prompt to paste if Claude Code isn't
   installed). To replay the recorded fix instead, run
@@ -231,9 +235,14 @@ flowchart LR
    whose anchored files didn't change; settle location beliefs with a static
    check (no model); send the rest to an LLM judge that returns a structured
    verdict with the offending lines and a concrete example; at most 10 judged
-   per check, and verdicts are cached.
+   per check, and verdicts are cached. A pattern scan (no model) also flags
+   **leads**, spots where beliefs usually break quietly: a cache keyed
+   without the user, a fixed limit moved to an environment variable, a
+   removed guard or owner filter. Small local models answer each lead as a
+   separate question.
 4. **Prove.** For access and behaviour beliefs the judge calls broken or
-   weakened, the model writes a probe test in the repo's own style (Vitest or
+   weakened, or that have a strong lead even when the judge says they hold,
+   the model writes a probe test in the repo's own style (Vitest or
    `node --test`). Belief Diff checks the checkpoint out into a temporary git
    worktree, links in your `node_modules`, and runs the probe. **It must pass
    there**; a probe that fails on code where the belief held is wrong, so the
