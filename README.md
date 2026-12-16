@@ -13,10 +13,15 @@ passed before the agent's change and fails after it.**
 ![The Belief Diff dashboard after three agents worked on the canteen demo app: one belief proven broken by a probe test, one broken, one likely weakened](docs/dashboard-proven-broken.png)
 
 Built for [GenHacks](https://genhacks-open.devpost.com/), track **AI, Agentic
-Systems & Dev Tools**. Work on this project started on 12 Dec 2026.
+Systems, Cybersecurity & Dev Tools** (as a developer tool). Work on this project started on 12 Dec 2026.
 
 <!-- DEMO VIDEO: add the YouTube/Vimeo link here before submitting -->
 **Demo video:** _link coming soon_
+
+**For judges, in two minutes:** watch the video, skim [Results](#results)
+(real numbers on a free local model), or [run the demo](#try-the-demo)
+yourself: it needs Node, Git and [Ollama](https://ollama.com/download), and no
+API key.
 
 ## The problem
 
@@ -332,7 +337,21 @@ Install the demo app from inside its folder as shown. (`npm install --prefix
 demo/canteen` on Windows adds the whole repo to the demo app's
 `package.json`, which then blocks `git pull`.)
 
-To run the spike or the benchmark against a model:
+To run the whole benchmark unattended on a free local model, for example
+overnight:
+
+```
+node demo/benchmark/overnight.mjs
+```
+
+It checks that Ollama and the model are there, keeps the computer awake,
+runs the 30 cases (about 200 model calls, roughly 6 to 10 hours on a laptop
+without a GPU), then the gate 1 spike, and writes the numbers into this README
+and `demo/benchmark/RESULTS.md`. Stop it with Ctrl+C at any time; running it
+again continues from the last finished case. `--model qwen2.5-coder:14b` picks
+another model.
+
+To run the spike or the benchmark against a model yourself:
 
 ```
 npm run spike -- --provider ollama
