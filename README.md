@@ -81,11 +81,12 @@ pairs: for each of 10 beliefs, one agent change that breaks it and one
 **harmless twin** that touches the same lines but keeps it. The twins are
 there so a judge that just pattern-matches "the diff touched auth" fails.
 
+<!-- gate1:start -->
 | Model | Judge (20 pairs) | False alarms on harmless twins | Extractor (10 prompts) |
 |---|---|---|---|
 | Gemini 4 Hydrogen | **20 / 20** | **0 / 10** | |
 | Gemini 3.8 Flash | | | 9 / 10 |
-| <!-- TODO --> Qwen2.5-Coder 7B (local, Ollama) | _TODO_ | _TODO_ | _TODO_ |
+<!-- gate1:end -->
 
 The gate was 16 of 20. The one extractor miss turned a "fix the typo"
 prompt into a belief about the typo.
@@ -96,14 +97,11 @@ prompt into a belief about the typo.
 **15 harmless twins**, across 10 beliefs. Each fixture is proven by a
 hand-written oracle test, checked in CI on Linux and Windows.
 
-| | App's own tests | Belief Diff <!-- TODO: model name --> |
+<!-- bench:start -->
+| | App's own tests | Belief Diff |
 |---|---|---|
-| Breaks caught | **1 of 15** | _TODO_ of 15 |
-| Breaks proven by a probe test | n/a | _TODO_ of 15 |
-| Harmless changes with no alarm | 15 of 15 | _TODO_ of 15 |
-| PROVEN labels on a belief that still held | n/a | _TODO_ |
-
-<!-- Fill the Belief Diff column from demo/benchmark/results/<folder>/report.md -->
+| Breaks caught | 1 of 15 | _run in progress_ |
+<!-- bench:end -->
 
 The breaks include an orders cache keyed by URL only, an order lookup that
 drops the owner filter, an off-by-one in the open-order limit, a sold-out

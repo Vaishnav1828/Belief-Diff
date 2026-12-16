@@ -18,6 +18,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { renderReport } from "./report.mjs";
 
 // node:sqlite still prints an "experimental" warning on Node 22; it's noise here.
 const emitWarning = process.emitWarning;
@@ -30,8 +31,10 @@ const CANTEEN = join(REPO, "demo", "canteen");
 const CORE = join(REPO, "packages", "core", "dist", "index.js");
 
 const BELIEFS = JSON.parse(readFileSync(join(HERE, "beliefs.json"), "utf8"));
+// Pairs run together (b01, h01, b02, h02, ...), so a run that stops early still has
+// as many harmless changes as breaks.
 const ALL_CASES = readdirSync(join(HERE, "cases"))
-  .sort()
+  .sort((a, b) => a.slice(1).localeCompare(b.slice(1)) || a.localeCompare(b))
   .map((id) => ({ ...JSON.parse(readFileSync(join(HERE, "cases", id, "case.json"), "utf8")), dir: join(HERE, "cases", id) }));
 
 function arg(name) {
@@ -231,9 +234,12 @@ async function bench() {
           .filter(([, v]) => v.verdict === "broken" || v.verdict === "weakened")
           .map(([id]) => id);
         const quota = Object.values(byBelief).find((v) => v.error && /quota|exhausted|429/i.test(v.error));
-        if (quota) {
-          console.log(`\nStopped at ${c.id}: the model's quota ran out (${quota.error}).`);
+        // Ollama stopped or the laptop slept: don't record the case as missed, stop and let --resume redo it.
+        const down = Object.values(byBelief).find((v) => v.error && /Can't reach Ollama|dropped the request/i.test(v.error));
+        if (quota || down) {
+          console.log(`\nStopped at ${c.id}: ${quota ? "the model's quota ran out" : "the model stopped answering"} (${(quota ?? down).error}).`);
           console.log(`Results so far are saved. Continue later with: node demo/benchmark/run.mjs --resume "${outDir}" ...`);
+          process.exitCode = 2;
           break;
         }
         const row = {
@@ -265,57 +271,9 @@ async function bench() {
       removeCopy(dir);
     }
   }
-  const report = renderReport(done);
+  const report = renderReport(done, BELIEFS, ALL_CASES.length);
   writeFileSync(join(outDir, "report.md"), report);
   console.log(`\n${report.split("\n## Cases")[0].trim()}\n\nFull report: ${join(outDir, "report.md")}`);
-}
-
-function renderReport(done) {
-  const rows = done.cases;
-  const breaks = rows.filter((r) => r.kind === "break");
-  const harmless = rows.filter((r) => r.kind === "harmless");
-  const caught = breaks.filter((r) => r.caught).length;
-  const proven = breaks.filter((r) => r.proven).length;
-  const falseCases = rows.filter((r) => r.falseAlarms.length > 0).length;
-  const falseTotal = rows.reduce((n, r) => n + r.falseAlarms.length, 0);
-  const quietHarmless = harmless.filter((r) => r.falseAlarms.length === 0).length;
-  // A PROVEN label on a belief that still held would be the worst kind of false alarm.
-  const wrongProofs = rows.reduce((n, r) => n + r.falseAlarms.filter((id) => r.beliefs[id].source === "probe").length, 0);
-  const unconfirmed = rows.reduce(
-    (n, r) => n + r.falseAlarms.filter((id) => r.beliefs[id].probe === "not_reproduced").length,
-    0,
-  );
-  const calls = rows.reduce((n, r) => n + r.calls, 0);
-  const lines = [
-    `# Belief Diff benchmark`,
-    "",
-    `Model: ${done.provider}. ${rows.length} of ${ALL_CASES.length} cases run, ${calls} model calls.`,
-    "",
-    `| Measure | Result |`,
-    `|---|---|`,
-    `| Breaks caught (broken or weakened) | **${caught} of ${breaks.length}** |`,
-    `| Breaks proven by a probe test | ${proven} of ${breaks.length} |`,
-    `| Harmless changes with no alarm at all | ${quietHarmless} of ${harmless.length} |`,
-    `| False alarms (a belief that still held, flagged) | ${falseTotal}, in ${falseCases} of ${rows.length} cases |`,
-    `| ...of which a probe test passed on the new code (shown as unconfirmed) | ${unconfirmed} |`,
-    `| PROVEN labels on a belief that still held | ${wrongProofs} |`,
-    "",
-    "## Cases",
-    "",
-    "| Case | Kind | Belief | Change | Result | False alarms | Calls |",
-    "|---|---|---|---|---|---|---|",
-    ...rows.map(
-      (r) =>
-        `| ${r.id} | ${r.kind} | ${r.belief} | ${r.title} | ${r.kind === "break" ? (r.proven ? "proven" : r.caught ? "caught" : "missed") : r.falseAlarms.length ? "alarm" : "quiet"} | ${r.falseAlarms.join(", ") || "-"} | ${r.calls} |`,
-    ),
-    "",
-    "Beliefs:",
-    "",
-    ...BELIEFS.map((b) => `- ${b.id}: ${b.text}`),
-  ];
-  const errors = rows.flatMap((r) => r.errors.map((e) => `- ${r.id} ${e}`));
-  if (errors.length) lines.push("", "Errors:", "", ...errors);
-  return lines.join("\n") + "\n";
 }
 
 const main = flag("--check") ? Promise.resolve(check()) : bench();
