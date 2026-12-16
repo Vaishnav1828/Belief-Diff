@@ -261,7 +261,6 @@ describe.skipIf(!installed)("the lunch demo when the small model says everything
     expect(probe.user).toContain('<test_helper path="src/db.js" import_from_probe="../../src/db.js">');
     expect(probe.user).toContain("export const SEED_USERS");
     expect(probe.system).toContain("Never invent emails");
-    expect(probe.user).toContain("does not contain the id of A's item");
     expect(probe.user).toContain("<test_outline>");
     expect(probe.user).toContain("// 2. user A requests the cached route");
     // The example is the test closest to the belief, and a probe that missed the change is told so.

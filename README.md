@@ -154,6 +154,10 @@ Use `--provider gemini` instead of `ollama` if you have a Gemini key (see
   "Ben got Asha's order"), the moved file (**BROKEN**, no model needed) and
   the limit (**LIKELY WEAKENED**). It makes about six model calls, well inside
   a free Gemini key's daily limit.
+- On Ollama each model call takes a few minutes on a laptop, so the check
+  takes about 10 to 15 minutes. Results are saved: `bd card` and
+  `bd dashboard` show them again instantly, and `bd check --again 1`
+  re-checks only belief #1.
 - `bd dashboard` opens the card in your browser. **Fix** starts Claude Code
   on a repair prompt (or shows the prompt to paste if Claude Code isn't
   installed). To replay the recorded fix instead, run

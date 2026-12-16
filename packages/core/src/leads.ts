@@ -82,9 +82,8 @@ function cacheLead(path: string, added: Line[]): Lead | undefined {
     evidence: { file: path, side: "after", line: best.at.line, snippet: best.at.text.trim() },
     summary: `A new cache in ${path} is keyed by \`${best.key}\`, which doesn't include the user, so one user's cached response can be served to another.`,
     outline: CACHE_OUTLINE,
-    scenario:
-      `Two different users make the same request one after the other, within the cache's lifetime. The cache in ${path} is keyed by \`${best.key}\`, which is the same for both, so the second user gets the first user's cached response (their data). ` +
-      `As a test: (1) user A creates something of their own, (2) user A requests the cached route, (3) user B, a different existing user, requests the same URL, (4) assert that B's response does not contain the id of A's item.`,
+    // The test steps live in the outline; this sentence is what the card shows.
+    scenario: `Two different users make the same request one after the other, within the cache's lifetime. The cache in ${path} is keyed by \`${best.key}\`, which is the same for both, so the second user gets the first user's cached response (their data).`,
   };
 }
 
