@@ -91,6 +91,7 @@ describe.skipIf(!existsSync(BD))("the extension on a repo with a broken belief",
 
   it("puts an error in the Problems panel on the line that broke it", () => {
     const list = recorded.diagnostics.get(join(repo, "src/orders.js").replace(/\\/g, "/"));
+    expect([...recorded.diagnostics.keys()]).toEqual([join(repo, "src/orders.js").replace(/\\/g, "/")]);
     expect(list).toHaveLength(1);
     expect(list![0].severity).toBe(0);
     expect(list![0].range.startLine).toBe(2);

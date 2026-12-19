@@ -144,7 +144,9 @@ class BeliefDiff implements vscode.TreeDataProvider<Node>, vscode.Disposable {
         list.push(d);
         byFile.set(p.file, list);
       }
-      for (const [file, list] of byFile) this.diagnostics.set(vscode.Uri.file(join(card.root, file)), list);
+      // Use VS Code's own path for the folder: git may spell it differently (8.3 names, slashes on Windows).
+      const base = this.root ?? card.root;
+      for (const [file, list] of byFile) this.diagnostics.set(vscode.Uri.file(join(base, file)), list);
     }
     this.status.text = `$(${card && card.items.length > 0 ? "warning" : "check"}) ${statusText(card)}`;
     this.status.tooltip = card ? headline(card) : problem;
@@ -408,7 +410,7 @@ class BeliefDiff implements vscode.TreeDataProvider<Node>, vscode.Disposable {
   }
 
   private async openAt(file: string, line: number): Promise<void> {
-    const root = this.card?.root ?? this.root;
+    const root = this.root ?? this.card?.root;
     if (!root) return;
     const path = join(root, file);
     if (!existsSync(path)) {
