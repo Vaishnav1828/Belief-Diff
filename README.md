@@ -215,7 +215,7 @@ first checkpoint, and adds three Claude Code hooks to
 | `bd pin "<belief>" [--kind K]` | add a belief you hold; the kind is guessed, `--kind` overrides |
 | `bd list` | your beliefs, their status and the files they're anchored to |
 | `bd check [--no-probes]` | run the check now |
-| `bd card` | show the last results again (no model calls) |
+| `bd card [--json]` | show the last results again (no model calls); `--json` for editors and scripts |
 | `bd dashboard` | the card in your browser, with Fix, Pin, Accept and Re-run probe |
 | `bd fix <id> [--run]` | write a repair prompt to `.belief-diff/fix-<id>.md`; `--run` starts Claude Code on it |
 | `bd probe <id>` | run the belief's probe test on the code as it is now (no model calls) |
@@ -224,6 +224,34 @@ first checkpoint, and adds three Claude Code hooks to
 | `bd ack` | close the card: the code as it is now becomes the checkpoint |
 | `bd mute <id>` / `bd unmute <id>` | stop or resume checking a belief |
 | `bd log` | recent hook activity and errors |
+
+## See it in VS Code
+
+The Belief Diff extension puts the card in the editor: a **Beliefs** sidebar
+with each verdict (PROVEN BROKEN, BROKEN, LIKELY WEAKENED), the reason, the
+lines that broke it and the probe result; errors and warnings in the
+**Problems** panel on those lines; and **Fix**, **Re-run probe**, **Pin as
+test** and **Accept** buttons on each belief. Every button runs the same `bd`
+command, and the view refreshes by itself when the hooks finish a check.
+
+Build and install it from this repo (one command per line):
+
+```
+npm ci
+npm run package -w belief-diff-vscode
+code --install-extension packages/vscode/belief-diff.vsix
+```
+
+Or, in VS Code: Extensions view, `...` menu, **Install from VSIX...**, and
+pick `packages/vscode/belief-diff.vsix`. Every CI run also attaches the
+built `.vsix` (the `belief-diff-vsix` artifact on the Actions run).
+
+The extension runs `bd` from your PATH (`npm link -w belief-diff`, see
+above). Without `npm link`, open VS Code's settings, search for
+**Belief Diff: Bd Path**, and enter the full path to
+`packages/cli/dist/bd.js` in this repo. Then open a repo where you ran
+`bd init` (for the demo, the `canteen-demo` folder) and click the Belief
+Diff icon in the activity bar.
 
 ## How it works
 
@@ -427,6 +455,7 @@ packages/core       beliefs, extractor, judge, probe tests, model providers (Oll
                     git checkpoints and worktrees, SQLite store, anchors, the check
 packages/cli        the `bd` command, the Claude Code hook handlers, Fix/Pin/Accept, the dashboard server
 packages/dashboard  the dashboard card (React, built with Vite, served by `bd dashboard`)
+packages/vscode     the VS Code extension: sidebar, Problems panel and actions over `bd card --json`
 demo/               the canteen demo app, its setup script and the recorded agent changes
 demo/benchmark/     30 agent changes, 10 oracle tests and the benchmark runner
 spike/              gate 1 spike: toy repo, 20 belief/diff pairs, 10 prompts, runner

@@ -39,3 +39,11 @@ jobs:
           npm test
       - name: Benchmark fixtures (oracle tests, no model calls)
         run: node demo/benchmark/run.mjs --check --verbose
+      - name: Package the VS Code extension
+        if: matrix.os == 'ubuntu-latest'
+        run: npm run package -w belief-diff-vscode
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'ubuntu-latest'
+        with:
+          name: belief-diff-vsix
+          path: packages/vscode/belief-diff.vsix

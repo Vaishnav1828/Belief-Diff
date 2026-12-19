@@ -2,21 +2,12 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname, join, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  BeliefStore,
-  cardItems,
-  failureLine,
-  git,
-  runCheck,
-  snapshot,
-  storedResults,
-  type BeliefResult,
-  type Provider,
-  type StoredProbe,
-} from "@belief-diff/core";
+import { BeliefStore, runCheck, snapshot, type Provider } from "@belief-diff/core";
 import { acceptBelief, pinProbe, reprobe, startFixRun, writeFixPrompt } from "./actions.js";
-import { label, probeLine } from "./card.js";
 import { providerFor, readConfig } from "./config.js";
+import { cardState, type CardJson, type FixRun } from "./state.js";
+
+export type { CardJson, ItemJson } from "./state.js";
 
 /**
  * The local dashboard: a small JSON API over the belief store plus the
@@ -38,65 +29,6 @@ const TYPES: Record<string, string> = {
   ".json": "application/json",
 };
 
-export interface CardJson {
-  root: string;
-  baseline: string;
-  current?: string;
-  provider: string;
-  changedFiles: string[];
-  totalBeliefs: number;
-  items: ItemJson[];
-  /** Beliefs fixed since the card opened: a probe that failed now passes. */
-  fixed: ItemJson[];
-  holds: number;
-  untouched: number;
-  undecided: ItemJson[];
-  checking: boolean;
-  fixRun?: FixRun;
-}
-
-export interface ItemJson {
-  id: number;
-  text: string;
-  kind: string;
-  criticality: string;
-  sourceType: string;
-  sourceRef: string;
-  label?: string;
-  verdict?: BeliefResult["verdict"];
-  source?: string;
-  probe?: StoredProbe & { summary?: string; failure?: string };
-  note?: string;
-}
-
-interface FixRun {
-  beliefId: number;
-  running: boolean;
-  exitCode?: number;
-  output: string;
-  prompt: string;
-  promptPath: string;
-}
-
-function item(r: BeliefResult): ItemJson {
-  const b = r.belief;
-  return {
-    id: b.id,
-    text: b.text,
-    kind: b.kind,
-    criticality: b.criticality,
-    sourceType: b.sourceType,
-    sourceRef: b.sourceRef,
-    label: r.verdict ? label(r) : undefined,
-    verdict: r.verdict,
-    source: r.source,
-    probe: r.probe
-      ? { ...r.probe, summary: probeLine(r), failure: r.probe.after && !r.probe.after.passed ? failureLine(r.probe.after.output) : undefined }
-      : undefined,
-    note: r.error ?? r.skipped,
-  };
-}
-
 export interface DashboardOptions {
   port?: number;
   /** Injected in tests. */
@@ -117,41 +49,7 @@ export async function startDashboard(root: string, opts: DashboardOptions = {}) 
   };
 
   async function state(): Promise<CardJson> {
-    const store = BeliefStore.open(root);
-    try {
-      const { baseline, current, results } = storedResults(store);
-      const changedFiles = current
-        ? (await git(root, ["diff", "--name-only", baseline, current])).split("\n").filter(Boolean)
-        : [];
-      const fixed = results.filter((r) => r.verdict?.verdict === "holds" && r.source === "probe");
-      const holds = results.filter((r) => r.verdict?.verdict === "holds" && r.source !== "probe").length;
-      return {
-        root,
-        baseline,
-        current,
-        provider: (() => {
-          try {
-            const p = opts.provider ?? providerFor(root);
-            return `${p.name}/${p.modelFor("judge")}`;
-          } catch {
-            return "not configured";
-          }
-        })(),
-        changedFiles,
-        totalBeliefs: results.length,
-        items: cardItems(results).map(item),
-        fixed: fixed.map(item),
-        holds,
-        untouched: results.filter((r) => r.skipped === "not touched by the change").length,
-        undecided: results
-          .filter((r) => (r.skipped && r.skipped !== "not touched by the change") || r.error || r.verdict?.verdict === "unknown")
-          .map(item),
-        checking,
-        fixRun,
-      };
-    } finally {
-      store.close();
-    }
+    return { ...(await cardState(root, opts.provider)), checking, fixRun };
   }
 
   async function check(): Promise<void> {

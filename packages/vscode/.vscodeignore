@@ -1,0 +1,7 @@
+src/**
+test/**
+tsconfig.json
+tsconfig.tsbuildinfo
+dist/**/*.map
+dist/**/*.d.ts
+*.vsix

@@ -79,6 +79,15 @@ describe("acting on a broken belief", () => {
     expect(printed()).toContain("ben got asha's orders");
   });
 
+  it("bd card --json prints the same card the dashboard and the VS Code extension read", async () => {
+    expect(await main(["card", "--json"], repo)).toBe(0);
+    const card = JSON.parse(printed().trim().split("\n").at(-1)!);
+    expect(card.totalBeliefs).toBe(1);
+    expect(card.items[0]).toMatchObject({ id: 1, label: "PROVEN BROKEN", source: "probe" });
+    expect(card.items[0].verdict.evidence[0]).toMatchObject({ file: "src/orders.js", side: "after", line: 3 });
+    expect(card.changedFiles).toEqual(["src/orders.js"]);
+  });
+
   it("the repair prompt carries the belief, the evidence and the probe", () => {
     const store = BeliefStore.open(repo);
     const prompt = fixPrompt(resultFor(store, 1), store.baseline()!);

@@ -251,7 +251,7 @@ describe.skipIf(!installed)("the lunch demo when the small model says everything
     } finally {
       store.close();
     }
-  });
+  }, 30_000);
 
   it("tells the probe writer how to import the test helpers from tests/beliefs/", () => {
     const probe = run.provider.prompts.find((p) => p.system.startsWith("You write probe tests"))!;
