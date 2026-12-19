@@ -19,6 +19,7 @@ import {
 import { acceptBelief, pinProbe, reprobe, startFixRun, writeFixPrompt } from "./actions.js";
 import { renderCard, renderList } from "./card.js";
 import { startDashboard } from "./server.js";
+import { cardState } from "./state.js";
 import { providerFor, readConfig, writeConfig } from "./config.js";
 import { hookLogTail, readStdin, runHook } from "./hooks.js";
 import { installHooks, SETTINGS_FILE } from "./settings.js";
@@ -33,7 +34,8 @@ const HELP = `bd: Belief Diff, know what changed in what you know.
   bd mute <id>         stop checking a belief (bd unmute <id> to undo)
   bd check [--max N] [--no-probes] [--again ID,...]
                        check beliefs against what changed since the checkpoint
-  bd card              show the last check's results again, no model calls
+  bd card [--json]     show the last check's results again, no model calls
+                       (--json: the card as JSON, for editors and scripts)
   bd dashboard [--port N]
                        open the card in your browser, with Fix, Pin and Accept buttons
 
@@ -220,8 +222,14 @@ async function cmdCheck(cwd: string, args: string[]): Promise<number> {
   return 0;
 }
 
-async function cmdCard(cwd: string): Promise<number> {
+async function cmdCard(cwd: string, args: string[]): Promise<number> {
+  const { values } = parseArgs({ args, options: { json: { type: "boolean" } } });
   const root = await rootOrExplain(cwd);
+  if (values.json) {
+    openStore(root).close();
+    out(JSON.stringify(await cardState(root)));
+    return 0;
+  }
   const store = openStore(root);
   try {
     const { baseline, current, results } = storedResults(store);
@@ -342,7 +350,7 @@ export async function main(argv: string[], cwd = process.cwd()): Promise<number>
       case "check":
         return await cmdCheck(cwd, rest);
       case "card":
-        return await cmdCard(cwd);
+        return await cmdCard(cwd, rest);
       case "probe":
         return await cmdProbe(cwd, rest);
       case "fix":

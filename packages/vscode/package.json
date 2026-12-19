@@ -1,0 +1,89 @@
+{
+  "name": "belief-diff-vscode",
+  "displayName": "Belief Diff",
+  "description": "See which of your beliefs about the code broke while an AI agent worked on it, right in the editor.",
+  "version": "0.1.0",
+  "private": true,
+  "publisher": "vaishnav1828",
+  "repository": { "type": "git", "url": "https://github.com/Vaishnav1828/genhacks" },
+  "type": "commonjs",
+  "main": "./dist/extension.js",
+  "engines": { "vscode": "^1.90.0" },
+  "categories": ["Testing", "Other"],
+  "keywords": ["ai", "agents", "claude code", "code review", "invariants"],
+  "activationEvents": ["workspaceContains:.belief-diff/beliefs.db", "onView:beliefDiff.beliefs"],
+  "scripts": {
+    "build": "tsc -b",
+    "package": "tsc -b && npx --yes @vscode/vsce@4 package --no-dependencies --skip-license -o belief-diff.vsix"
+  },
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [{ "id": "beliefDiff", "title": "Belief Diff", "icon": "media/belief-diff.svg" }]
+    },
+    "views": {
+      "beliefDiff": [{ "id": "beliefDiff.beliefs", "name": "Beliefs" }]
+    },
+    "viewsWelcome": [
+      {
+        "view": "beliefDiff.beliefs",
+        "contents": "Belief Diff isn't set up in this folder yet. It needs a git repo and the bd command (see the extension's README).\n[Run bd init](command:beliefDiff.init)\nThen pin a belief, or let the Claude Code hooks pick them up from your prompts.",
+        "when": "!beliefDiff.ready"
+      }
+    ],
+    "commands": [
+      { "command": "beliefDiff.refresh", "title": "Refresh", "category": "Belief Diff", "icon": "$(refresh)" },
+      { "command": "beliefDiff.check", "title": "Check Beliefs Now", "category": "Belief Diff", "icon": "$(play)" },
+      { "command": "beliefDiff.pinBelief", "title": "Pin a Belief...", "category": "Belief Diff", "icon": "$(add)" },
+      { "command": "beliefDiff.dashboard", "title": "Open Dashboard", "category": "Belief Diff", "icon": "$(browser)" },
+      { "command": "beliefDiff.ack", "title": "Close the Card (New Checkpoint)", "category": "Belief Diff", "icon": "$(check-all)" },
+      { "command": "beliefDiff.init", "title": "Set Up in This Folder (bd init)", "category": "Belief Diff" },
+      { "command": "beliefDiff.focus", "title": "Show Beliefs", "category": "Belief Diff" },
+      { "command": "beliefDiff.fix", "title": "Fix: Write Repair Prompt", "category": "Belief Diff", "icon": "$(wrench)" },
+      { "command": "beliefDiff.fixRun", "title": "Fix with Claude Code", "category": "Belief Diff", "icon": "$(sparkle)" },
+      { "command": "beliefDiff.probe", "title": "Re-run Probe Test", "category": "Belief Diff", "icon": "$(beaker)" },
+      { "command": "beliefDiff.pinTest", "title": "Pin as Test", "category": "Belief Diff", "icon": "$(pinned)" },
+      { "command": "beliefDiff.accept", "title": "Accept (I No Longer Believe This)", "category": "Belief Diff", "icon": "$(trash)" },
+      { "command": "beliefDiff.open", "title": "Open Location", "category": "Belief Diff" }
+    ],
+    "menus": {
+      "view/title": [
+        { "command": "beliefDiff.check", "when": "view == beliefDiff.beliefs", "group": "navigation@1" },
+        { "command": "beliefDiff.pinBelief", "when": "view == beliefDiff.beliefs", "group": "navigation@2" },
+        { "command": "beliefDiff.refresh", "when": "view == beliefDiff.beliefs", "group": "navigation@3" },
+        { "command": "beliefDiff.dashboard", "when": "view == beliefDiff.beliefs", "group": "more@1" },
+        { "command": "beliefDiff.ack", "when": "view == beliefDiff.beliefs", "group": "more@2" }
+      ],
+      "view/item/context": [
+        { "command": "beliefDiff.fix", "when": "view == beliefDiff.beliefs && viewItem =~ /^belief\\.attention/", "group": "inline@1" },
+        { "command": "beliefDiff.probe", "when": "view == beliefDiff.beliefs && viewItem =~ /\\.probe$/", "group": "inline@2" },
+        { "command": "beliefDiff.pinTest", "when": "view == beliefDiff.beliefs && viewItem =~ /\\.probe$/", "group": "inline@3" },
+        { "command": "beliefDiff.fix", "when": "view == beliefDiff.beliefs && viewItem =~ /^belief\\.attention/", "group": "1_fix@1" },
+        { "command": "beliefDiff.fixRun", "when": "view == beliefDiff.beliefs && viewItem =~ /^belief\\.attention/", "group": "1_fix@2" },
+        { "command": "beliefDiff.probe", "when": "view == beliefDiff.beliefs && viewItem =~ /\\.probe$/", "group": "2_test@1" },
+        { "command": "beliefDiff.pinTest", "when": "view == beliefDiff.beliefs && viewItem =~ /\\.probe$/", "group": "2_test@2" },
+        { "command": "beliefDiff.accept", "when": "view == beliefDiff.beliefs && viewItem =~ /^belief\\.attention/", "group": "3_accept@1" }
+      ],
+      "commandPalette": [
+        { "command": "beliefDiff.open", "when": "false" }
+      ]
+    },
+    "configuration": {
+      "title": "Belief Diff",
+      "properties": {
+        "beliefDiff.bdPath": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "How to run `bd`. Leave empty to use the `bd` on your PATH (`npm link -w belief-diff` in the belief-diff repo puts it there). Or give the full path to `packages/cli/dist/bd.js`; it runs with `node`."
+        },
+        "beliefDiff.showProblems": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show broken and weakened beliefs in the Problems panel, on the lines that broke them."
+        }
+      }
+    }
+  },
+  "devDependencies": {
+    "@types/vscode": "~1.90.0"
+  }
+}

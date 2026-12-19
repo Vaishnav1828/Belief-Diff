@@ -7,3 +7,4 @@ dist/
 spike/results/
 coverage/
 demo/benchmark/results/
+*.vsix
