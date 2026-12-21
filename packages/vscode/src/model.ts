@@ -16,6 +16,8 @@ export interface CardItem {
   text: string;
   kind: string;
   criticality: string;
+  sourceType?: string;
+  sourceRef?: string;
   label?: string;
   verdict?: {
     verdict: "holds" | "weakened" | "broken" | "unknown";
@@ -24,7 +26,17 @@ export interface CardItem {
     counterexample?: string | null;
   };
   source?: string;
-  probe?: { path: string; outcome: string; summary?: string; failure?: string };
+  probe?: {
+    path: string;
+    outcome: string;
+    summary?: string;
+    failure?: string;
+    code?: string;
+    baselineSha?: string;
+    currentSha?: string;
+    before?: { passed: boolean; output: string };
+    after?: { passed: boolean; output: string };
+  };
   note?: string;
 }
 
@@ -164,3 +176,25 @@ export function terminalLine(setting: string | undefined, args: string[], platfo
   const prefix = platform === "win32" && first.startsWith('"') ? "& " : "";
   return [prefix + first, ...lead.map(quote), ...args.map(quote)].join(" ");
 }
+
+/** Where a belief came from, in words. Same wording as the dashboard. */
+export function sourceText(item: CardItem): string {
+  if (item.sourceType === "pin") return (item.sourceRef ?? "").startsWith("pinned as test") ? "pinned as a test" : "pinned by you";
+  if (item.sourceType === "prompt") return "from your prompt";
+  return "from a code comment";
+}
+
+/** "proven" | "broken" | "likely" | "weak": picks the colour of a verdict card. */
+export function tone(item: CardItem): "proven" | "broken" | "likely" | "weak" {
+  if (item.source === "probe") return "proven";
+  if (item.source === "static") return "broken";
+  return item.verdict?.verdict === "weakened" ? "weak" : "likely";
+}
+
+/** Beliefs on this card that weren't broken on the last one: what to alert about. */
+export function newBreaks(previous: Card | undefined, next: Card): CardItem[] {
+  if (!previous) return [];
+  const before = new Set(previous.items.map((i) => `${i.id}:${i.label ?? ""}`));
+  return next.items.filter((i) => !before.has(`${i.id}:${i.label ?? ""}`));
+}
+

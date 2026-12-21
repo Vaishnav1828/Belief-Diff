@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { checkStage } from "../src/extension.js";
 import { headline, parseCard, pinnedPath, problemsFor, resolveCommand, severityOf, shellArgs, statusText, terminalLine, type Card, type CardItem } from "../src/model.js";
 
 const broken = (over: Partial<CardItem> = {}): CardItem => ({
@@ -94,5 +95,14 @@ describe("talking to bd", () => {
     expect(terminalLine("", ["fix", "3", "--run"], "win32")).toBe("bd fix 3 --run");
     expect(terminalLine("C:\\My Code\\bd.js", ["dashboard"], "win32")).toBe('node --disable-warning=ExperimentalWarning "C:\\My Code\\bd.js" dashboard');
     expect(terminalLine("C:\\Tools\\my bd.exe", ["ack"], "win32")).toBe('& "C:\\Tools\\my bd.exe" ack');
+  });
+});
+
+describe("check progress", () => {
+  it("maps bd check's lines onto the sidebar's steps", () => {
+    expect(checkStage("Checking 7 beliefs with ollama/qwen2.5:7b...")).toBe(1);
+    expect(checkStage("loading qwen2.5:7b...")).toBe(2);
+    expect(checkStage("#3 weakened (judge)")).toBe(2);
+    expect(checkStage("#1 writing a probe test and running it before and after...")).toBe(3);
   });
 });
