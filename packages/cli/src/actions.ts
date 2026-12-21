@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   STORE_DIR,
+  failureLine,
   probeFile,
   rerunProbe,
   snapshot,
@@ -147,6 +148,13 @@ export async function reprobe(
     : { ...base, verdict: "broken" };
   store.addVerdict(id, store.baseline()!, current, verdict, "probe");
   store.setStatus(id, verdict.verdict, current);
+  store.addEvent({
+    kind: "probe",
+    beliefId: id,
+    sha: current,
+    title: run.passed ? `#${id} holds again: its probe test passes` : `#${id} is still broken: its probe test fails`,
+    detail: run.passed ? undefined : failureLine(run.output),
+  });
   return { run, probe: store.probe(probe.id)!, status: run.passed ? "holds" : "broken" };
 }
 
@@ -162,11 +170,28 @@ export function pinProbe(root: string, store: BeliefStore, id: number): { path: 
   const header = `// Belief Diff pinned this belief as a test: "${r.belief.text}"\n// It guards the belief against future changes. Delete it if you stop holding the belief.\n`;
   writeFileSync(file, probe.code.startsWith("// Belief Diff pinned") ? probe.code : header + probe.code);
   store.markPinned(id, `pinned as test ${probe.path}`);
+  store.addEvent({ kind: "pin-test", beliefId: id, title: `#${id} pinned as a test`, detail: probe.path });
   return { path: probe.path, passing: probe.after?.passed };
 }
 
 export function acceptBelief(store: BeliefStore, id: number): string {
   const b = store.belief(id);
   if (!b || !store.removeBelief(id)) throw new Error(`No belief #${id}.`);
+  store.addEvent({ kind: "accept", beliefId: id, title: `Accepted #${id}: no longer a belief`, detail: b.text });
   return b.text;
+}
+
+/** Note on the timeline that a fix run started for a belief. */
+export function logFix(store: BeliefStore, id: number, promptPath: string): void {
+  store.addEvent({ kind: "fix", beliefId: id, title: `Asked Claude Code to fix #${id}`, detail: promptPath });
+}
+
+/** Close the card: the code as it is now becomes the checkpoint. */
+export async function closeCard(root: string, store: BeliefStore): Promise<string> {
+  const sha = await snapshot(root, "baseline");
+  store.addCheckpoint(sha, "ack");
+  store.setBaseline(sha);
+  for (const b of store.beliefs()) store.setStatus(b.id, "unknown", sha);
+  store.addEvent({ kind: "ack", sha, title: `Card closed: new checkpoint ${sha.slice(0, 7)}` });
+  return sha;
 }

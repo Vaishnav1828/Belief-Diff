@@ -62,6 +62,21 @@ export interface StoredProbe {
   createdAt: string;
 }
 
+/**
+ * Something you did that the other tables don't keep on their own: a check
+ * run, an accepted belief (the belief row is deleted), a pin, a fix run, a
+ * closed card. The website's timeline reads these next to verdicts and probes.
+ */
+export interface StoredEvent {
+  id: number;
+  kind: "check" | "accept" | "pin-test" | "fix" | "probe" | "ack" | "mute" | "unmute";
+  beliefId?: number;
+  sha?: string;
+  title: string;
+  detail?: string;
+  createdAt: string;
+}
+
 export interface PendingPrompt {
   id: number;
   sessionId: string;
@@ -129,6 +144,16 @@ CREATE TABLE IF NOT EXISTS probes (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS probes_lookup ON probes(belief_id, baseline_sha, current_sha);
+
+CREATE TABLE IF NOT EXISTS events (
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL,
+  belief_id INTEGER,
+  sha TEXT,
+  title TEXT NOT NULL,
+  detail TEXT,
+  created_at TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
@@ -317,6 +342,17 @@ export class BeliefStore {
     }));
   }
 
+  /** Every captured prompt, oldest first: what you asked your agent. */
+  allPrompts(): (PendingPrompt & { createdAt: string })[] {
+    return (this.db.prepare("SELECT * FROM prompts ORDER BY id").all() as Row[]).map((r) => ({
+      id: Number(r.id),
+      sessionId: String(r.session_id),
+      prompt: String(r.prompt),
+      checkpointSha: String(r.checkpoint_sha),
+      createdAt: String(r.created_at),
+    }));
+  }
+
   /** Claim a prompt for processing. Returns false if another process got it first. */
   claimPrompt(id: number): boolean {
     return this.db.prepare("UPDATE prompts SET processed = 1 WHERE id = ? AND processed = 0").run(id).changes > 0;
@@ -413,6 +449,54 @@ export class BeliefStore {
     this.db
       .prepare("UPDATE probes SET current_sha = ?, after_run = ?, outcome = ? WHERE id = ?")
       .run(currentSha, JSON.stringify(after), after.passed ? "not_reproduced" : "proven", id);
+  }
+
+  /** Every verdict ever given, oldest first: the history behind each belief. */
+  allVerdicts(): StoredVerdict[] {
+    return (this.db.prepare("SELECT * FROM verdicts ORDER BY id").all() as Row[]).map((r) => ({
+      id: Number(r.id),
+      beliefId: Number(r.belief_id),
+      baselineSha: String(r.baseline_sha),
+      currentSha: String(r.current_sha),
+      verdict: JSON.parse(String(r.verdict)) as Verdict,
+      source: String(r.source),
+      createdAt: String(r.created_at),
+    }));
+  }
+
+  /** Every probe ever written, oldest first. */
+  allProbes(): StoredProbe[] {
+    return (this.db.prepare("SELECT * FROM probes ORDER BY id").all() as Row[]).map(toProbe);
+  }
+
+  /** Every checkpoint, oldest first. */
+  checkpoints(): Checkpoint[] {
+    return (this.db.prepare("SELECT * FROM checkpoints ORDER BY id").all() as Row[]).map((r) => ({
+      id: Number(r.id),
+      sha: String(r.sha),
+      reason: String(r.reason),
+      createdAt: String(r.created_at),
+    }));
+  }
+
+  // Events
+
+  addEvent(e: Omit<StoredEvent, "id" | "createdAt">): void {
+    this.db
+      .prepare("INSERT INTO events (kind, belief_id, sha, title, detail, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(e.kind, e.beliefId ?? null, e.sha ?? null, e.title, e.detail ?? null, this.now());
+  }
+
+  events(): StoredEvent[] {
+    return (this.db.prepare("SELECT * FROM events ORDER BY id").all() as Row[]).map((r) => ({
+      id: Number(r.id),
+      kind: r.kind as StoredEvent["kind"],
+      beliefId: r.belief_id === null ? undefined : Number(r.belief_id),
+      sha: r.sha === null ? undefined : String(r.sha),
+      title: String(r.title),
+      detail: r.detail === null ? undefined : String(r.detail),
+      createdAt: String(r.created_at),
+    }));
   }
 
   // Meta

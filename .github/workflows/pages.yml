@@ -1,0 +1,48 @@
+name: Website demo (GitHub Pages)
+
+# Publishes the read-only Belief Diff website with the canteen demo's data
+# (demo/site/data). Turn on Pages first: Settings > Pages > Source: GitHub
+# Actions. Then run this from the Actions tab (Run workflow).
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Put the site and the demo data together
+        run: |
+          mkdir -p _site
+          cp -r packages/dashboard/dist/. _site/
+          cp -r demo/site/data _site/data
+          touch _site/.nojekyll
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

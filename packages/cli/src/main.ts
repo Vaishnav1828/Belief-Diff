@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import {
@@ -16,8 +16,10 @@ import {
   storedResults,
   type ProviderName,
 } from "@belief-diff/core";
-import { acceptBelief, pinProbe, reprobe, startFixRun, writeFixPrompt } from "./actions.js";
+import { acceptBelief, closeCard, logFix, pinProbe, reprobe, startFixRun, writeFixPrompt } from "./actions.js";
 import { renderCard, renderList } from "./card.js";
+import { exportSite } from "./export.js";
+import { forgetProject, listProjects, registerProject } from "./registry.js";
 import { startDashboard } from "./server.js";
 import { cardState } from "./state.js";
 import { providerFor, readConfig, writeConfig } from "./config.js";
@@ -37,7 +39,12 @@ const HELP = `bd: Belief Diff, know what changed in what you know.
   bd card [--json]     show the last check's results again, no model calls
                        (--json: the card as JSON, for editors and scripts)
   bd dashboard [--port N]
-                       open the card in your browser, with Fix, Pin and Accept buttons
+                       open the Belief Diff website: every project, its beliefs,
+                       code changes and timeline, with Fix, Pin and Accept buttons
+  bd export [--out DIR] [--all]
+                       write the website as static files (for GitHub Pages);
+                       --all includes every project, not only this one
+  bd projects          list the repos the website shows (bd projects forget <path>)
 
   For a broken belief:
   bd fix <id> [--run]  write a repair prompt for your agent; --run starts Claude Code on it
@@ -104,6 +111,7 @@ async function cmdInit(cwd: string, args: string[]): Promise<number> {
     const sha = await snapshot(root, "baseline");
     store.addCheckpoint(sha, "init");
     store.setBaseline(sha);
+    registerProject(root);
     out(`Belief Diff is set up in ${root}`);
     out(`  store:      ${join(STORE_DIR, "beliefs.db")} (kept out of git)`);
     out(`  checkpoint: ${sha.slice(0, 7)}`);
@@ -166,6 +174,7 @@ async function cmdMute(cwd: string, args: string[], muted: boolean): Promise<num
   const store = openStore(await rootOrExplain(cwd));
   try {
     if (!store.setMuted(id, muted)) throw new Error(`No belief #${id}.`);
+    store.addEvent({ kind: muted ? "mute" : "unmute", beliefId: id, title: `${muted ? "Muted" : "Unmuted"} #${id}` });
     out(`${muted ? "Muted" : "Unmuted"} #${id}.`);
   } finally {
     store.close();
@@ -273,6 +282,7 @@ async function cmdFix(cwd: string, args: string[]): Promise<number> {
   try {
     const written = writeFixPrompt(root, store, id);
     path = written.path;
+    if (values.run) logFix(store, id, path);
     if (!values.run) {
       out(written.prompt);
       out(`Saved to ${path}. Paste it into your agent, or run: bd fix ${id} --run`);
@@ -315,14 +325,46 @@ function openBrowser(url: string): void {
   }
 }
 
+async function cmdExport(cwd: string, args: string[]): Promise<number> {
+  const { values } = parseArgs({
+    args,
+    options: { out: { type: "string" }, all: { type: "boolean" }, "keep-paths": { type: "boolean" }, "data-only": { type: "boolean" } },
+  });
+  const root = await rootOrExplain(cwd);
+  openStore(root).close();
+  registerProject(root);
+  const { dir, projects } = await exportSite(root, {
+    out: values.out ?? join(root, "belief-diff-site"),
+    all: values.all,
+    keepPaths: values["keep-paths"],
+    dataOnly: values["data-only"],
+  });
+  out(`Wrote the Belief Diff website for ${projects.map((p) => p.name).join(", ")} to ${dir}`);
+  out("  It's read-only and needs no server: open it with any static host, for example GitHub Pages.");
+  out("  Local paths were replaced with . and ~ (add --keep-paths to keep them).");
+  return 0;
+}
+
+async function cmdProjects(cwd: string, args: string[]): Promise<number> {
+  if (args[0] === "forget") {
+    const target = args[1] ? resolvePath(cwd, args[1]) : await rootOrExplain(cwd);
+    out(forgetProject(target) ? `Forgot ${target}.` : `${target} wasn't in the list.`);
+    return 0;
+  }
+  const list = listProjects();
+  if (list.length === 0) {
+    out("No projects yet. Run bd init in a repo.");
+    return 0;
+  }
+  for (const p of list) out(`${p.slug.padEnd(24)} ${p.root}`);
+  return 0;
+}
+
 async function cmdAck(cwd: string): Promise<number> {
   const root = await rootOrExplain(cwd);
   const store = openStore(root);
   try {
-    const sha = await snapshot(root, "baseline");
-    store.addCheckpoint(sha, "ack");
-    store.setBaseline(sha);
-    for (const b of store.beliefs()) store.setStatus(b.id, "unknown", sha);
+    const sha = await closeCard(root, store);
     out(`Card closed. New checkpoint ${sha.slice(0, 7)}: the next check compares against the code as it is now.`);
   } finally {
     store.close();
@@ -360,6 +402,10 @@ export async function main(argv: string[], cwd = process.cwd()): Promise<number>
         return await cmdDashboard(cwd, rest);
       case "ack":
         return await cmdAck(cwd);
+      case "export":
+        return await cmdExport(cwd, rest);
+      case "projects":
+        return await cmdProjects(cwd, rest);
       case "log":
         out(hookLogTail(await rootOrExplain(cwd)) || "No hook activity logged yet.");
         return 0;

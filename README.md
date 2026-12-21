@@ -216,7 +216,9 @@ first checkpoint, and adds three Claude Code hooks to
 | `bd list` | your beliefs, their status and the files they're anchored to |
 | `bd check [--no-probes]` | run the check now |
 | `bd card [--json]` | show the last results again (no model calls); `--json` for editors and scripts |
-| `bd dashboard` | the card in your browser, with Fix, Pin, Accept and Re-run probe |
+| `bd dashboard` | the website: every project, its beliefs, code changes and timeline, with Fix, Pin, Accept and Re-run probe |
+| `bd export [--all]` | write the website as static files (read-only), for example for GitHub Pages |
+| `bd projects` | the repos the website shows (`bd projects forget <path>` drops one) |
 | `bd fix <id> [--run]` | write a repair prompt to `.belief-diff/fix-<id>.md`; `--run` starts Claude Code on it |
 | `bd probe <id>` | run the belief's probe test on the code as it is now (no model calls) |
 | `bd pin <id>` | save the belief's probe in your repo as a real test |
@@ -224,6 +226,50 @@ first checkpoint, and adds three Claude Code hooks to
 | `bd ack` | close the card: the code as it is now becomes the checkpoint |
 | `bd mute <id>` / `bd unmute <id>` | stop or resume checking a belief |
 | `bd log` | recent hook activity and errors |
+
+## The website
+
+`bd dashboard` opens a GitHub-style website for your projects. The idea side
+and the code side stay apart, so it's always clear what you believe and what
+changed:
+
+![The projects home, with the Belief Diff logo](docs/website-home.png)
+
+![A project's overview: status, the idea side and the code side, open breaks and the latest updates](docs/website-overview.png)
+
+- **Projects**: every repo you ran `bd init` in, with its health, open
+  breaks and breaks per check. The list lives in `~/.belief-diff/projects.json`
+  (paths only; each repo's beliefs stay in its own `.belief-diff/`).
+- **Beliefs** (the idea side): every belief with its status, kind and
+  source, searchable and filterable. Each belief has its own page: where it
+  came from (your pin, your prompt or a code comment), every verdict it got
+  with the reason and evidence, and its probe tests.
+- **Breaks**: the card, with **Fix**, **Pin as test**, **Re-run probe** and
+  **Accept**.
+- **Code** (the code side): the diff since the checkpoint with a note on the
+  exact line where a belief broke, the commits (with what you asked for
+  before each one and what was found after it) and the checkpoints.
+- **Timeline**: ideas on the left, code on the right, on one line, so you
+  can follow which change broke which belief.
+
+![The timeline: prompts, beliefs and verdicts on the left, commits and checkpoints on the right](docs/website-timeline.png)
+
+![The code tab: the diff since the checkpoint, with a belief note on the line that weakened it](docs/website-code.png)
+
+It has a dark and a light theme, and runs only on your machine
+(127.0.0.1). To share a read-only copy, run this in your repo:
+
+```
+bd export --all
+```
+
+It writes `belief-diff-site/`, plain files with your data baked in and local
+paths replaced with `.` and `~`. Put it on any static host. The repo's
+**Website demo** workflow publishes the canteen demo to GitHub Pages: turn on
+Pages (Settings, Pages, Source: GitHub Actions), then run the workflow from
+the Actions tab. Its data comes from `npx tsx demo/site/build-demo.ts`,
+which plays the lunch demo in a fresh repo with the local model's recorded
+answers (the probe tests are real).
 
 ## See it in VS Code
 
@@ -468,9 +514,10 @@ beliefs.
 packages/core       beliefs, extractor, judge, probe tests, model providers (Ollama, Gemini, Claude),
                     git checkpoints and worktrees, SQLite store, anchors, the check
 packages/cli        the `bd` command, the Claude Code hook handlers, Fix/Pin/Accept, the dashboard server
-packages/dashboard  the dashboard card (React, built with Vite, served by `bd dashboard`)
+packages/dashboard  the website (React, built with Vite, served by `bd dashboard`, exported by `bd export`)
 packages/vscode     the VS Code extension: sidebar, Problems panel and actions over `bd card --json`
 demo/               the canteen demo app, its setup script and the recorded agent changes
+demo/site/          builds the website demo's data (demo/site/data) from the lunch demo
 demo/benchmark/     30 agent changes, 10 oracle tests and the benchmark runner
 spike/              gate 1 spike: toy repo, 20 belief/diff pairs, 10 prompts, runner
 docs/               screenshots for this README
