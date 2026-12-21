@@ -10,18 +10,19 @@ export function Home({ index }: { index: ProjectsIndex }) {
   return (
     <div className="home">
       <section className="home-hero">
-        <div>
+        <img className="hero-banner" src="brand/banner.webp" alt="Belief Diff: know what changed in what you know" />
+        <div className="hero-text">
           <h1>Your projects</h1>
           <p>
             Each project keeps its <span className="idea-word">ideas</span> (what you believe about the code) apart from its{" "}
             <span className="code-word">code</span> (what actually changed), and one timeline shows how they meet.
           </p>
-        </div>
-        <div className="stats">
+          <div className="stats">
           <Stat n={ps.length} label={ps.length === 1 ? "project" : "projects"} icon="repo" />
           <Stat n={sum((p) => p.beliefs)} label="beliefs tracked" icon="bulb" tone="idea" />
           <Stat n={sum((p) => p.broken + p.weakened)} label="open breaks" icon="alert" tone={sum((p) => p.broken + p.weakened) ? "bad" : undefined} />
           <Stat n={sum((p) => p.fixed)} label="fixed" icon="check" tone="good" />
+          </div>
         </div>
       </section>
 

@@ -52,32 +52,7 @@ export function Icon({ name, size = 16, className }: { name: keyof typeof PATHS 
   );
 }
 
-/** Belief Diff's mark: a split brain (belief blue, diff rose) with the green delta. */
+/** Belief Diff's mark: the split brain (belief blue, diff rose) with the green delta. */
 export function Logo({ size = 28 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden className="logo-mark">
-      <defs>
-        <linearGradient id="bd-tile" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#1D2130" />
-          <stop offset="1" stopColor="#0B0D12" />
-        </linearGradient>
-        <linearGradient id="bd-belief" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#B4C8FF" />
-          <stop offset="1" stopColor="#5C7BE6" />
-        </linearGradient>
-        <linearGradient id="bd-diff" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#FFA486" />
-          <stop offset="1" stopColor="#DE5679" />
-        </linearGradient>
-        <linearGradient id="bd-delta" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#A6F2CF" />
-          <stop offset="1" stopColor="#36C987" />
-        </linearGradient>
-      </defs>
-      <rect width="64" height="64" rx="14" fill="url(#bd-tile)" />
-      <path d="M30 13c-6-3-15 1-15 8-4 2-5 8-1 11-2 6 3 12 10 12 2 4 5 5 6 4z" fill="url(#bd-belief)" />
-      <path d="M34 13c6-3 15 1 15 8 4 2 5 8 1 11 2 6-3 12-10 12-2 4-5 5-6 4z" fill="url(#bd-diff)" transform="translate(1.5 2)" />
-      <path d="M32 40l6 10H26z" fill="url(#bd-delta)" />
-    </svg>
-  );
+  return <img className="logo-mark" src="brand/mark-128.png" width={size} height={size} alt="" aria-hidden />;
 }

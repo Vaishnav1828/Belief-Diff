@@ -233,6 +233,8 @@ first checkpoint, and adds three Claude Code hooks to
 and the code side stay apart, so it's always clear what you believe and what
 changed:
 
+![The projects home, with the Belief Diff logo](docs/website-home.png)
+
 ![A project's overview: status, the idea side and the code side, open breaks and the latest updates](docs/website-overview.png)
 
 - **Projects**: every repo you ran `bd init` in, with its health, open
