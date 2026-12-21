@@ -2,9 +2,11 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname, join, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { BeliefStore, runCheck, snapshot, type Provider } from "@belief-diff/core";
-import { acceptBelief, pinProbe, reprobe, startFixRun, writeFixPrompt } from "./actions.js";
+import { BeliefStore, runCheck, type Provider } from "@belief-diff/core";
+import { acceptBelief, closeCard, logFix, pinProbe, reprobe, startFixRun, writeFixPrompt } from "./actions.js";
 import { providerFor, readConfig } from "./config.js";
+import { projectJson, summary, type ProjectJson } from "./project.js";
+import { listProjects, registerProject, type ProjectRef } from "./registry.js";
 import { cardState, type CardJson, type FixRun } from "./state.js";
 
 export type { CardJson, ItemJson } from "./state.js";
@@ -36,11 +38,17 @@ export interface DashboardOptions {
 }
 
 export async function startDashboard(root: string, opts: DashboardOptions = {}) {
-  let checking = false;
-  let fixRun: FixRun | undefined;
+  registerProject(root);
+  /** What a running dashboard knows beyond the store, per project: a check or a fix in progress. */
+  const live = new Map<string, { checking: boolean; fixRun?: FixRun }>();
+  const liveFor = (r: string) => {
+    let l = live.get(r);
+    if (!l) live.set(r, (l = { checking: false }));
+    return l;
+  };
 
-  const withStore = <T>(fn: (store: BeliefStore) => T): T => {
-    const store = BeliefStore.open(root);
+  const withStore = <T>(r: string, fn: (store: BeliefStore) => T): T => {
+    const store = BeliefStore.open(r);
     try {
       return fn(store);
     } finally {
@@ -48,18 +56,37 @@ export async function startDashboard(root: string, opts: DashboardOptions = {}) 
     }
   };
 
-  async function state(): Promise<CardJson> {
-    return { ...(await cardState(root, opts.provider)), checking, fixRun };
+  function projects(): ProjectRef[] {
+    return listProjects(root);
   }
 
-  async function check(): Promise<void> {
-    if (checking) throw new Error("A check is already running.");
-    checking = true;
-    const store = BeliefStore.open(root);
+  function project(slug: string): ProjectRef {
+    const p = projects().find((x) => x.slug === slug);
+    if (!p) throw new HttpError(404, `No project "${slug}".`);
+    return p;
+  }
+
+  async function state(r: string): Promise<CardJson> {
+    const l = liveFor(r);
+    return { ...(await cardState(r, r === root ? opts.provider : undefined)), checking: l.checking, fixRun: l.fixRun };
+  }
+
+  async function full(p: ProjectRef): Promise<ProjectJson> {
+    const l = liveFor(p.root);
+    const data = await projectJson(p, { checking: l.checking, fixRun: l.fixRun });
+    if (p.root === root && opts.provider) data.provider = data.card.provider = `${opts.provider.name}/${opts.provider.modelFor("judge")}`;
+    return data;
+  }
+
+  async function check(r: string): Promise<void> {
+    const l = liveFor(r);
+    if (l.checking) throw new Error("A check is already running.");
+    l.checking = true;
+    const store = BeliefStore.open(r);
     try {
-      const config = readConfig(root);
-      await runCheck(root, store, {
-        provider: opts.provider ?? providerFor(root),
+      const config = readConfig(r);
+      await runCheck(r, store, {
+        provider: (r === root ? opts.provider : undefined) ?? providerFor(r),
         maxJudged: config.maxJudged,
         probes: config.probes,
         maxProbes: config.maxProbes,
@@ -67,35 +94,57 @@ export async function startDashboard(root: string, opts: DashboardOptions = {}) 
       });
     } finally {
       store.close();
-      checking = false;
+      l.checking = false;
     }
   }
 
-  async function action(id: number, name: string): Promise<unknown> {
+  async function ack(r: string): Promise<void> {
+    const store = BeliefStore.open(r);
+    try {
+      await closeCard(r, store);
+    } finally {
+      store.close();
+    }
+    liveFor(r).fixRun = undefined;
+  }
+
+  async function action(r: string, id: number, name: string): Promise<unknown> {
+    const l = liveFor(r);
     switch (name) {
       case "accept":
-        return { text: withStore((s) => acceptBelief(s, id)) };
+        return { text: withStore(r, (s) => acceptBelief(s, id)) };
       case "mute":
-        return { ok: withStore((s) => s.setMuted(id, true)) };
+      case "unmute":
+        return {
+          ok: withStore(r, (s) => {
+            const ok = s.setMuted(id, name === "mute");
+            if (ok) s.addEvent({ kind: name, beliefId: id, title: `${name === "mute" ? "Muted" : "Unmuted"} #${id}` });
+            return ok;
+          }),
+        };
       case "probe": {
-        const store = BeliefStore.open(root);
+        const store = BeliefStore.open(r);
         try {
-          const { run, status } = await reprobe(root, store, id);
+          const { run, status } = await reprobe(r, store, id);
           return { passed: run.passed, status, output: run.output };
         } finally {
           store.close();
         }
       }
       case "pin":
-        return withStore((s) => pinProbe(root, s, id));
+        return withStore(r, (s) => pinProbe(r, s, id));
       case "fix-prompt":
-        return withStore((s) => writeFixPrompt(root, s, id));
+        return withStore(r, (s) => writeFixPrompt(r, s, id));
       case "fix": {
-        if (fixRun?.running) throw new Error("A fix is already running.");
-        const { path, prompt } = withStore((s) => writeFixPrompt(root, s, id));
+        if (l.fixRun?.running) throw new Error("A fix is already running.");
+        const { path, prompt } = withStore(r, (s) => {
+          const written = writeFixPrompt(r, s, id);
+          logFix(s, id, written.path);
+          return written;
+        });
         const run: FixRun = { beliefId: id, running: true, output: "", prompt, promptPath: path };
-        fixRun = run;
-        void startFixRun(root, path, (chunk) => {
+        l.fixRun = run;
+        void startFixRun(r, path, (chunk) => {
           run.output = (run.output + chunk).slice(-20_000);
         }).then((code) => {
           run.running = false;
@@ -108,30 +157,38 @@ export async function startDashboard(root: string, opts: DashboardOptions = {}) 
     }
   }
 
-  async function handleApi(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
-    if (req.method === "GET" && url.pathname === "/api/state") return json(res, 200, await state());
+  /** Routes for one project, under /api/ (the project you started from) or /api/projects/<slug>/. */
+  async function projectRoutes(req: IncomingMessage, res: ServerResponse, p: ProjectRef, rest: string): Promise<void> {
+    if (req.method === "GET" && rest === "") return json(res, 200, await full(p));
+    if (req.method === "GET" && rest === "/state") return json(res, 200, await state(p.root));
     if (req.method !== "POST") throw new HttpError(405, "Method not allowed.");
     if (req.headers["x-belief-diff"] !== "1") throw new HttpError(403, "Missing X-Belief-Diff header.");
-    if (url.pathname === "/api/check") {
-      await check();
-      return json(res, 200, await state());
+    if (rest === "/check") {
+      await check(p.root);
+      return json(res, 200, await state(p.root));
     }
-    if (url.pathname === "/api/ack") {
-      const sha = await snapshot(root, "baseline");
-      withStore((s) => {
-        s.addCheckpoint(sha, "ack");
-        s.setBaseline(sha);
-        for (const b of s.beliefs()) s.setStatus(b.id, "unknown", sha);
-      });
-      fixRun = undefined;
-      return json(res, 200, await state());
+    if (rest === "/ack") {
+      await ack(p.root);
+      return json(res, 200, await state(p.root));
     }
-    const m = /^\/api\/beliefs\/(\d+)\/([a-z-]+)$/.exec(url.pathname);
+    const m = /^\/beliefs\/(\d+)\/([a-z-]+)$/.exec(rest);
     if (m) {
-      const result = await action(Number(m[1]), m[2]!);
-      return json(res, 200, { result, state: await state() });
+      const result = await action(p.root, Number(m[1]), m[2]!);
+      return json(res, 200, { result, state: await state(p.root) });
     }
     throw new HttpError(404, "Not found.");
+  }
+
+  async function handleApi(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+    if (req.method === "GET" && url.pathname === "/api/projects") {
+      const list = await Promise.all(projects().map(async (p) => summary(await full(p))));
+      return json(res, 200, { live: true, home: projects()[0]?.slug, projects: list });
+    }
+    const m = /^\/api\/projects\/([^/]+)(\/.*)?$/.exec(url.pathname);
+    if (m) return projectRoutes(req, res, project(decodeURIComponent(m[1]!)), m[2] ?? "");
+    // The older routes, for the project `bd dashboard` was started in.
+    const here = projects()[0]!;
+    return projectRoutes(req, res, here, url.pathname.slice(4));
   }
 
   function serveStatic(res: ServerResponse, pathname: string): void {

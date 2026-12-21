@@ -311,6 +311,22 @@ export async function runCheck(cwd: string, store: BeliefStore, opts: CheckOptio
   } finally {
     await sandbox?.dispose();
   }
+  const bad = results.filter((r) => r.verdict && (r.verdict.verdict === "broken" || r.verdict.verdict === "weakened"));
+  const proven = results.filter((r) => r.source === "probe" && r.verdict?.verdict === "broken").length;
+  store.addEvent({
+    kind: "check",
+    sha: current,
+    title:
+      bad.length === 0
+        ? `Checked ${results.length} beliefs: all hold`
+        : `Checked ${results.length} beliefs: ${bad.length} broke or weakened`,
+    detail: JSON.stringify({
+      changed: changed.length,
+      judged,
+      broken: bad.map((r) => r.belief.id),
+      proven,
+    }),
+  });
   return { baseline, current, changed, results };
 }
 
