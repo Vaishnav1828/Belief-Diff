@@ -9,7 +9,13 @@ export const recorded = {
   opened: [] as string[],
   terminalLines: [] as string[],
   answers: [] as (string | undefined)[],
-  tree: undefined as any,
+  webviews: [] as any[],
+  threads: [] as any[],
+  decorations: new Map<any, any[]>(),
+  editors: [] as any[],
+  quickPick: undefined as undefined | ((items: any[]) => any),
+  executed: [] as any[][],
+  allCommands: [] as string[],
   status: undefined as any,
   config: {} as Record<string, unknown>,
   folders: [] as { uri: { fsPath: string } }[],
@@ -60,12 +66,47 @@ export const DiagnosticSeverity = { Error: 0, Warning: 1, Information: 2, Hint: 
 export const TreeItemCollapsibleState = { None: 0, Collapsed: 1, Expanded: 2 };
 export const StatusBarAlignment = { Left: 1, Right: 2 };
 export const ProgressLocation = { SourceControl: 1, Window: 10, Notification: 15 };
-export const Uri = { file: (fsPath: string) => ({ fsPath, toString: () => fsPath }) };
+const uri = (fsPath: string) => ({ fsPath, toString: () => fsPath });
+export const Uri = { file: uri, joinPath: (base: { fsPath: string }, ...parts: string[]) => uri([base.fsPath, ...parts].join("/")) };
+export const CommentMode = { Editing: 0, Preview: 1 };
+export const CommentThreadCollapsibleState = { Collapsed: 0, Expanded: 1 };
+export const CommentThreadState = { Unresolved: 0, Resolved: 1 };
+export const comments = {
+  createCommentController: () => ({
+    createCommentThread: (uri: { fsPath: string }, range: unknown, list: unknown[]) => {
+      const thread: any = { uri, range, comments: list, disposed: false, dispose() { thread.disposed = true; } };
+      recorded.threads.push(thread);
+      return thread;
+    },
+    dispose() {},
+  }),
+};
+export const ViewColumn = { Active: -1, Beside: -2, One: 1, Two: 2 };
+export const OverviewRulerLane = { Left: 1, Center: 2, Right: 4, Full: 7 };
+export class CodeLens {
+  constructor(public range: Range, public command?: { title: string; command: string; arguments?: unknown[] }) {}
+}
+
+export function fakeWebview() {
+  const w = {
+    html: "",
+    options: {},
+    cspSource: "vscode-resource:",
+    posted: [] as any[],
+    handler: undefined as undefined | ((m: unknown) => unknown),
+    asWebviewUri: (u: { fsPath: string }) => u,
+    postMessage: async (m: unknown) => (w.posted.push(m), true),
+    onDidReceiveMessage: (h: (m: unknown) => unknown) => ((w.handler = h), disposable),
+  };
+  recorded.webviews.push(w);
+  return w;
+}
 
 const disposable = { dispose() {} };
 const answer = async () => recorded.answers.shift();
 
 export const languages = {
+  registerCodeLensProvider: () => disposable,
   createDiagnosticCollection: () => ({
     clear: () => recorded.diagnostics.clear(),
     set: (uri: { fsPath: string }, list: any[]) => recorded.diagnostics.set(uri.fsPath.replace(/\\/g, "/"), list),
@@ -74,12 +115,18 @@ export const languages = {
 };
 
 export const window = {
-  createTreeView: (_id: string, opts: { treeDataProvider: unknown }) => {
-    recorded.tree = { provider: opts.treeDataProvider, message: undefined, badge: undefined, dispose() {} };
-    return recorded.tree;
+  get visibleTextEditors() {
+    return recorded.editors;
+  },
+  onDidChangeVisibleTextEditors: () => disposable,
+  createTextEditorDecorationType: (opts: unknown) => ({ opts, dispose() {} }),
+  registerWebviewViewProvider: () => disposable,
+  createWebviewPanel: () => {
+    const webview = fakeWebview();
+    return { webview, iconPath: undefined, reveal() {}, onDidDispose: () => disposable, dispose() {} };
   },
   createStatusBarItem: () => {
-    recorded.status = { text: "", tooltip: "", visible: false, show() { this.visible = true; }, hide() { this.visible = false; }, dispose() {} };
+    recorded.status = { text: "", tooltip: "", backgroundColor: undefined, visible: false, show() { this.visible = true; }, hide() { this.visible = false; }, dispose() {} };
     return recorded.status;
   },
   createOutputChannel: () => ({ appendLine() {}, show() {}, dispose() {} }),
@@ -87,7 +134,7 @@ export const window = {
   showInformationMessage: (m: string) => (recorded.info.push(m), answer()),
   showWarningMessage: (m: string) => (recorded.warnings.push(m), answer()),
   showErrorMessage: (m: string) => (recorded.errors.push(m), answer()),
-  showQuickPick: async (items: any[]) => items[0],
+  showQuickPick: async (items: any[]) => (recorded.quickPick ? recorded.quickPick(items) : items[0]),
   showInputBox: answer,
   showTextDocument: async (doc: any) => {
     recorded.opened.push(String(doc.fsPath ?? doc.uri?.fsPath ?? doc));
@@ -113,7 +160,8 @@ export const commands = {
     recorded.commands.set(id, fn);
     return disposable;
   },
-  executeCommand: async () => undefined,
+  executeCommand: async (...args: any[]) => void recorded.executed.push(args),
+  getCommands: async () => recorded.allCommands,
 };
 
 export const env = {

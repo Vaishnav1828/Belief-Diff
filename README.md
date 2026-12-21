@@ -227,12 +227,26 @@ first checkpoint, and adds three Claude Code hooks to
 
 ## See it in VS Code
 
-The Belief Diff extension puts the card in the editor: a **Beliefs** sidebar
-with each verdict (PROVEN BROKEN, BROKEN, LIKELY WEAKENED), the reason, the
-lines that broke it and the probe result; errors and warnings in the
-**Problems** panel on those lines; and **Fix**, **Re-run probe**, **Pin as
-test** and **Accept** buttons on each belief. Every button runs the same `bd`
-command, and the view refreshes by itself when the hooks finish a check.
+The Belief Diff extension brings the card into the editor, where you review
+your agent's work:
+
+- **A Belief Diff panel** in the sidebar: how many beliefs broke, a
+  **Run check** button with live progress steps, the files to look at, and a
+  verdict card for each belief (PROVEN BROKEN, BROKEN, LIKELY WEAKENED) with
+  the reason, the line, an example and the probe test's before/after.
+- **Review comments on the code**: each broken belief appears as a comment on
+  the line that broke it, with Fix, Re-run probe and Pin as test buttons,
+  and the line is highlighted.
+- **An alert when a check catches a new break**, and the card opens beside
+  your code.
+- **Fix with free tools**: copy the repair prompt into any AI chat, or send
+  it to VS Code's chat panel (GitHub Copilot has a free plan). Claude Code is
+  offered only if you have it installed.
+
+Every button runs the same `bd` command, and the view refreshes by itself when
+the hooks finish a check.
+
+![Belief Diff in VS Code: the panel, and review comments on the lines that broke two beliefs](docs/vscode-review-comments.png)
 
 Build and install it from this repo (one command per line):
 

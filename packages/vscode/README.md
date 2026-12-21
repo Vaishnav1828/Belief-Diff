@@ -3,17 +3,22 @@
 See which of your beliefs about the code broke while an AI agent worked on it,
 without leaving the editor.
 
-- **Beliefs sidebar**: the last check's card, grouped into *Broke or
-  weakened*, *Fixed since the checkpoint* and *Not decided*, each with
-  its verdict (PROVEN BROKEN, BROKEN, LIKELY WEAKENED...), the reason, the
-  lines that broke it and the probe test result. Click a belief to jump to
-  the line.
-- **Problems panel**: broken beliefs show up as errors (weakened or
-  model-only ones as warnings) on the lines that broke them.
-- **Actions** on each belief: Fix (writes the repair prompt and opens it, or
-  runs Claude Code on it), Re-run probe test, Pin as test, Accept.
-  Toolbar: Check now, Pin a belief, Refresh, Open dashboard, Close the card.
-- Refreshes on its own when the Claude Code hooks or `bd` update the store.
+- **Belief Diff panel**: a summary of what broke, a Run check button with
+  live progress steps, the files to look at, and a verdict card for each
+  belief (PROVEN BROKEN, BROKEN, LIKELY WEAKENED) with the reason, the line,
+  an example and the probe test's before/after. "Big view" opens it as a tab.
+- **Review comments**: each broken belief is a comment on the line that
+  broke it, with Fix, Re-run probe, Pin as test and Accept buttons. The line
+  is highlighted, and a CodeLens sits above it.
+- **Alerts**: when a check catches a new break you get a notification, and
+  the card opens beside your code.
+- **Free Fix**: copy the repair prompt into any chat, or send it to VS Code's
+  chat panel. Claude Code is offered only if it's installed.
+- Problems panel entries and a red status bar item when something broke.
+
+Settings: `beliefDiff.bdPath`, `beliefDiff.inlineComments`,
+`beliefDiff.alertOnBreak`, `beliefDiff.openCardOnBreak`,
+`beliefDiff.showProblems`.
 
 Every action runs the `bd` command, so the extension shows exactly what
 `bd card` and `bd dashboard` show.
