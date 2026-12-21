@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import * as vscode from "vscode";
 import { errorLine, runBd } from "./bd.js";
@@ -61,7 +61,7 @@ export class BeliefDiff implements vscode.WebviewViewProvider, vscode.CodeLensPr
   private busy: string | undefined;
   private hasClaude = false;
   private justBroke: number[] = [];
-  private quietUntil = 0;
+  private seen = "";
   private timer: ReturnType<typeof setTimeout> | undefined;
   private readonly views = new Set<vscode.Webview>();
   private cardPanel: vscode.WebviewPanel | undefined;
@@ -82,10 +82,10 @@ export class BeliefDiff implements vscode.WebviewViewProvider, vscode.CodeLensPr
     this.media = vscode.Uri.joinPath(context.extensionUri, "media");
     this.brokenLine = vscode.window.createTextEditorDecorationType({
       isWholeLine: true,
-      backgroundColor: "rgba(222, 86, 121, 0.16)",
-      border: "1px solid rgba(222, 86, 121, 0.55)",
+      backgroundColor: "rgba(255, 42, 84, 0.14)",
+      border: "1px solid rgba(255, 42, 84, 0.6)",
       borderWidth: "0 0 0 3px",
-      overviewRulerColor: "#DE5679",
+      overviewRulerColor: "#FF2A54",
       overviewRulerLane: vscode.OverviewRulerLane.Full,
       gutterIconPath: vscode.Uri.joinPath(this.media, "gutter-broken.svg"),
       gutterIconSize: "contain",
@@ -170,16 +170,36 @@ export class BeliefDiff implements vscode.WebviewViewProvider, vscode.CodeLensPr
     return (withStore ?? folders[0])?.uri.fsPath;
   }
 
+  /** The store's files as they are on disk: reading the card doesn't change this, writing does. */
+  private storeSignature(): string {
+    if (!this.root) return "";
+    return ["beliefs.db", "beliefs.db-wal"]
+      .map((f) => {
+        try {
+          const st = statSync(join(this.root!, STORE_DIR, f));
+          return `${st.size}:${st.mtimeMs}`;
+        } catch {
+          return "-";
+        }
+      })
+      .join("|");
+  }
+
+  /** Debounced refresh for store changes; skipped when the files didn't really change (our own reads). */
   private refreshSoon(): void {
-    if (this.refreshing || this.checking || Date.now() < this.quietUntil) return;
     if (this.timer) clearTimeout(this.timer);
-    this.timer = setTimeout(() => void this.refresh(), 700);
+    this.timer = setTimeout(() => {
+      if (this.checking) return;
+      if (this.refreshing) return this.refreshSoon();
+      if (this.storeSignature() !== this.seen) void this.refresh();
+    }, 700);
   }
 
   async refresh(loud = false): Promise<void> {
     this.root = this.findRoot();
     if (this.refreshing) return;
     this.refreshing = true;
+    this.seen = this.storeSignature();
     try {
       if (!this.root) {
         this.setCard(undefined, "Open a folder to use Belief Diff.");
@@ -195,8 +215,6 @@ export class BeliefDiff implements vscode.WebviewViewProvider, vscode.CodeLensPr
       if (loud) void vscode.window.showErrorMessage(`Belief Diff: ${(err as Error).message}`);
     } finally {
       this.refreshing = false;
-      // Reading the card can touch the store; don't let that trigger another refresh.
-      this.quietUntil = Date.now() + 1500;
     }
   }
 
@@ -355,7 +373,7 @@ export class BeliefDiff implements vscode.WebviewViewProvider, vscode.CodeLensPr
       retainContextWhenHidden: true,
       localResourceRoots: [this.media],
     });
-    panel.iconPath = vscode.Uri.joinPath(this.media, "belief-diff-color.svg");
+    panel.iconPath = vscode.Uri.joinPath(this.media, "belief-diff-logo.png");
     this.cardPanel = panel;
     this.attach(panel.webview, "full");
     panel.onDidDispose(() => {
@@ -435,7 +453,7 @@ export class BeliefDiff implements vscode.WebviewViewProvider, vscode.CodeLensPr
 <title>Belief Diff</title>
 </head>
 <body class="${layout}">
-<div id="app" data-logo="${uri("belief-diff-color.svg")}"></div>
+<div id="app" data-logo="${uri("belief-diff-logo.png")}"></div>
 <script nonce="${nonce}" src="${uri("panel.js")}"></script>
 </body>
 </html>`;
