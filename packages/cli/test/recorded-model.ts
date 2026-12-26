@@ -1,8 +1,8 @@
 import type { Provider, StructuredRequest } from "@belief-diff/core";
 
 /**
- * A stand-in for qwen2.5-coder:7b on Ollama that answers what the real model
- * answered on the lunch demo (same code paths: smallModel, compact prompts,
+ * A scripted stand-in for qwen2.5-coder:7b on Ollama, based on what the real
+ * model answered on the lunch demo (same code paths: smallModel, compact prompts,
  * no "unknown"). The probe tests it writes are real and run with the canteen
  * app's own Vitest. Used by the lunch-demo test and by demo/site, which
  * builds the website's public demo from the same story.

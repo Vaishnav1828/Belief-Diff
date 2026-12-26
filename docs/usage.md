@@ -98,8 +98,8 @@ It writes `belief-diff-site/`, plain files with your data baked in and local
 paths replaced with `.` and `~`. Put it on any static host. The repo's
 **Website demo** workflow publishes the canteen demo to GitHub Pages: run it from
 the Actions tab after changing the site. Its data comes from `npx tsx demo/site/build-demo.ts`,
-which plays the lunch demo in a fresh repo with the local model's recorded
-answers (the probe tests are real).
+which plays the lunch demo in a fresh repo with scripted model answers, based on
+runs of the local model (the probe tests are real).
 
 ## See it in VS Code
 

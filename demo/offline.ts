@@ -7,9 +7,8 @@
 //
 // What's real: the canteen app, git, every Belief Diff step, and the probe
 // tests, which run with the app's own Vitest before and after the change.
-// What's recorded: the model's answers, replayed from a real run of the local
-// 7B model (packages/cli/test/recorded-model.ts). For a live model, see
-// demo/README.md.
+// What's scripted: the model's answers, based on runs of the local 7B model
+// (packages/cli/test/recorded-model.ts). For a live model, see demo/README.md.
 
 import { join, resolve } from "node:path";
 import { BeliefStore, runCheck } from "@belief-diff/core";
@@ -25,7 +24,7 @@ try {
   console.log(`The canteen app is in ${dir}, with seven beliefs pinned.\n`);
   run(process.execPath, [join(DEMO, "scenario.mjs"), "lunch", "--dir", dir], DEMO);
 
-  console.log("\nChecking the beliefs (recorded model answers, real probe tests)...");
+  console.log("\nChecking the beliefs (scripted model answers, real probe tests)...");
   const store = BeliefStore.open(dir);
   try {
     await runCheck(dir, store, { provider: smallModel("leads"), onProgress: (m: string) => console.log(m) });

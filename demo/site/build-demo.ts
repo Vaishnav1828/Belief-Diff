@@ -12,9 +12,8 @@
 // capture, the check with its static checks, lead scan and probe tests, the
 // probe re-run after the fix, pinning the probe as a test, accepting a
 // belief). The probe tests run with the app's own Vitest, before and after.
-// What's recorded: the model's answers, replayed from the local 7B model's
-// real run (packages/cli/test/recorded-model.ts), so the demo needs no model
-// and no key. The story is staged over one day so the timeline reads like
+// What's scripted: the model's answers, based on runs of the local 7B model
+// (packages/cli/test/recorded-model.ts), so the demo needs no model and no key. The story is staged over one day so the timeline reads like
 // a real one; the steps run in seconds.
 
 import { execFileSync } from "node:child_process";
