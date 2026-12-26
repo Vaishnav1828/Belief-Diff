@@ -7,7 +7,8 @@
   "publisher": "vaishnav1828",
   "repository": {
     "type": "git",
-    "url": "https://github.com/Vaishnav1828/genhacks"
+    "url": "https://github.com/Vaishnav1828/Belief-Diff",
+    "directory": "packages/vscode"
   },
   "type": "commonjs",
   "main": "./dist/extension.js",

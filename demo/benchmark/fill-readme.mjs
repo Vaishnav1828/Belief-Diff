@@ -48,6 +48,7 @@ export function benchBlock(done) {
     `| Breaks caught | ${ownCaught} of ${s.breaks} | **${s.caught} of ${s.breaks}** |`,
     `| Breaks proven by a probe test | n/a | **${s.proven} of ${s.breaks}** |`,
     `| Harmless changes with no alarm | ${s.harmless} of ${s.harmless} | ${s.quietHarmless} of ${s.harmless} |`,
+    `| False alarms on another belief | n/a | ${s.falseTotal}, in ${s.falseCases} of ${s.cases} changes |`,
     `| PROVEN labels on a belief that still held | n/a | ${s.wrongProofs} |`,
     "",
     `${partial ? `Run on ${s.cases} of the ${TOTAL_CASES} cases so far. ` : ""}${s.calls} model calls in ${Math.round((s.seconds / 3600) * 10) / 10} hours` +
