@@ -2,8 +2,8 @@ import { z } from "zod";
 
 /**
  * The six kinds of belief from the design doc. The kind decides how a belief
- * is checked: static checks for location/dependency/data, the LLM judge for
- * behaviour/contract, and probe tests for access/behaviour.
+ * is checked: a static check for location, the LLM judge for the rest, and
+ * probe tests for access/behaviour.
  */
 export const BeliefKind = z.enum([
   "access",

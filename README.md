@@ -101,9 +101,10 @@ dashboard. The app's own tests still pass, but Belief Diff finds:
 | Tidy up | moved `src/lib/pricing.js` to `src/services/` | **BROKEN** |
 | Let ops raise the open-order limit | moved the limit into an environment variable | **LIKELY WEAKENED** |
 
-**What's real and what's recorded:** the app, the checks and the probe tests all
-run live on your machine. The agents' changes and the model's answers are
-replayed from recordings, so every run is the same.
+**What's real and what's scripted:** the app, the checks and the probe tests all
+run live on your machine. The agents' changes are prepared, and the model's
+answers are scripted, based on our runs of the local 7B model, so every run is the
+same. The live demo site was built from the same script.
 
 Then replay the fix from a second terminal, in the `Belief-Diff` folder:
 
@@ -235,7 +236,7 @@ packages/
   cli/          the bd command, Claude Code hooks, dashboard server
   dashboard/    the website (React + Vite)
   vscode/       the VS Code extension
-demo/           one-command demo, the canteen app and the recorded agent changes
+demo/           one-command demo, the canteen app and the prepared agent changes
   benchmark/    30 agent changes, 10 oracle tests, runner and results
   site/         builds the data for the live demo
 spike/          gate 1: 20 belief/diff pairs and their runner
