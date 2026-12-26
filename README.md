@@ -268,6 +268,7 @@ GenHacks asks for every library, API and AI tool to be listed.
   the benchmark above ran [Qwen2.5](https://ollama.com/library/qwen2.5) 7B Instruct
 - [Gemini API](https://ai.google.dev/) (Google): Gemini 3.8 Flash and Gemini 4
   Hydrogen as judge and extractor on the free tier
+- [Gemini](https://gemini.google.com/) (Google): generated the Belief Diff logo
 - [Claude API](https://platform.claude.com/) (Anthropic): Claude Opus 5.5
   (`claude-opus-5-5`) as an alternative judge and extractor
 
