@@ -28,7 +28,7 @@ Giri Nikhil Vaishnav and Sujit Sai Y
 
 - Code: https://github.com/Vaishnav1828/Belief-Diff
 - Live demo: https://vaishnav1828.github.io/Belief-Diff/
-- Demo video: VIDEO_LINK (YouTube or Vimeo, 3 minutes or less, embedding on)
+- Demo video: https://youtu.be/4Pg3vKi2uTE
 - Try it with no model and no API key: clone the repo, then `npm ci` and `npm run demo`
 
 ---

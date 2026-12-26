@@ -13,6 +13,7 @@
 </p>
 
 <p align="center">
+  <a href="https://youtu.be/4Pg3vKi2uTE">Demo video</a> ·
   <a href="https://vaishnav1828.github.io/Belief-Diff/">Live demo</a> ·
   <a href="#run-the-demo">Run the demo</a> ·
   <a href="#results">Results</a> ·
@@ -20,9 +21,7 @@
   <a href="docs/usage.md">Usage guide</a>
 </p>
 
-<!-- DEMO VIDEO: before submitting, add this line with the real link:
-**Demo video (under 3 minutes):** https://youtu.be/...
--->
+**Demo video:** [Belief Diff: know what changed in what you know](https://youtu.be/4Pg3vKi2uTE)
 
 You hand your codebase to AI coding agents and go to lunch. When you come back,
 you don't get a 2,000-line diff to skim. You get one card: **"3 of your 7
