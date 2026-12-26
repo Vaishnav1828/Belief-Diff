@@ -64,7 +64,7 @@ Every verdict says how sure it is: **PROVEN BROKEN** (a probe test), **BROKEN** 
 - **A verification ladder, cheapest first:** anchor triage, a static check for location beliefs, a pattern scan for **leads** (a cache keyed without the user, a fixed limit moved to an environment variable, a dropped owner filter), then the LLM judge, then probe tests. Verdicts are cached per belief and commit pair.
 - **Pluggable models:** Ollama (free, local, default Qwen2.5-Coder 7B), Gemini (free tier) or Claude. Small local models get a think-first schema, worked examples, plain-text probe writing and retries with the failure output.
 - **Storage** is Node's built-in `node:sqlite`, so there is nothing native to compile on Windows.
-- **Evaluation first:** before building the product we ran a gate on 20 belief/diff pairs, each with a **harmless twin** that touches the same lines but keeps the belief. Then we built a 30-case benchmark on the demo app with hand-written oracle tests that prove every fixture, checked in CI on Linux and Windows.
+- **Evaluation first:** before building the product we ran a gate on 20 hand-written cases: for each of 10 beliefs, one change that breaks it and one **harmless twin** that touches the same lines but keeps it. Then we built a 30-case benchmark on the demo app with hand-written oracle tests that prove every fixture, checked in CI on Linux and Windows.
 
 ### Challenges we ran into
 
@@ -75,7 +75,7 @@ Every verdict says how sure it is: **PROVEN BROKEN** (a probe test), **BROKEN** 
 
 ### Accomplishments that we're proud of
 
-- **Gate 1:** the judge got **20 of 20** belief/diff pairs right with **0 false alarms** on the harmless twins (Gemini 4 Hydrogen).
+- **Gate 1:** the judge got **20 of 20** cases right (10 breaks and 10 harmless twins) with **0 false alarms** on the twins (Gemini 4 Hydrogen).
 - **Benchmark:** on 15 quiet agent mistakes, the demo app's own tests catch **1 of 15**. Belief Diff, on a free **7B model running on a CPU** (Qwen2.5 7B through Ollama, no API key), caught **6 of 15**, proved the cache leak with a probe test, and raised **no alarm on any of the 15 harmless twins**. It raised two false alarms, both on changes that really did break a different belief, and never put a PROVEN label on a belief that still held. Every case is in `demo/benchmark/RESULTS.md`.
 - The demo runs end to end on a **free local model**: PROVEN BROKEN with a real failing assertion, a static BROKEN, and an honest LIKELY WEAKENED.
 - One click turns the proof into a permanent regression test.
