@@ -224,7 +224,8 @@ export class BeliefStore {
 
   constructor(path: string) {
     this.db = new DatabaseSync(path);
-    this.db.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;");
+    // Hooks, the CLI and VS Code can open the store at the same moment: wait for the lock instead of failing.
+    this.db.exec("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;");
     this.db.exec(SCHEMA);
   }
 
