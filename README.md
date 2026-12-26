@@ -18,6 +18,10 @@ Systems, Cybersecurity & Dev Tools** (as a developer tool). Work on this project
 <!-- DEMO VIDEO: add the YouTube/Vimeo link here before submitting -->
 **Demo video:** _link coming soon_
 
+**Live demo:** [vaishnav1828.github.io/Belief-Diff](https://vaishnav1828.github.io/Belief-Diff/) (read-only, no install)
+
+**Team:** Giri Nikhil Vaishnav and Sujit Sai Y
+
 **For judges, in two minutes:** watch the video, skim [Results](#results)
 (real numbers on a free local model), or [run the demo](#try-the-demo)
 yourself: it needs Node, Git and [Ollama](https://ollama.com/download), and no

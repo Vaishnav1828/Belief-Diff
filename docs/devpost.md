@@ -20,9 +20,14 @@ AI, Agentic Systems, Cybersecurity & Dev Tools (pitched as a developer tool)
 
 typescript, node.js, sqlite, git, react, vite, vitest, express, claude-code, ollama, qwen, gemini, claude, zod
 
+## Team
+
+Giri Nikhil Vaishnav and Sujit Sai Y
+
 ## Links
 
-- Code: https://github.com/Vaishnav1828/genhacks
+- Code: https://github.com/Vaishnav1828/Belief-Diff
+- Live demo: https://vaishnav1828.github.io/Belief-Diff/
 - Demo video: VIDEO_LINK
 
 ---
@@ -42,7 +47,9 @@ A **belief** is one short, checkable claim about your repo that you hold and rel
 1. **Captures** beliefs from what you already do: the prompts you give Claude Code (an extractor keeps only specific, checkable claims), plus `bd pin "..."` when you want to say one out loud.
 2. **Checks** them every time an agent stops, against a checkpoint of the code you last knew, cheapest check first: beliefs whose files didn't change are skipped, file-location beliefs are settled with a static check, and the rest go to an LLM judge.
 3. **Proves** the serious ones. For access and behaviour beliefs, it writes a small **probe test** and runs it on both versions of the code in throwaway git worktrees. A probe only counts if it **passes on the code where the belief held**. If it then fails on the agent's code, the belief is **PROVEN BROKEN**, with a real assertion like `Ben got Asha's order 1`.
-4. **Lets you act** in one click from a dashboard card: **Fix** hands the agent a repair prompt (or starts Claude Code on it), **Pin as test** saves the probe in your repo as a permanent regression test, and **Accept** drops a belief you no longer hold.
+4. **Lets you act** in one click, inside **VS Code** or from the dashboard: **Fix** hands the agent a repair prompt (or starts Claude Code on it), **Pin as test** saves the probe in your repo as a permanent regression test, and **Accept** drops a belief you no longer hold.
+
+You use it where you already work. The **VS Code extension** lists your beliefs in a sidebar and puts a review comment on the exact line that broke one. The **website** keeps the whole story of a project: its beliefs, breaks, code and a timeline of what happened. You can try a read-only copy in the live demo.
 
 Every verdict says how sure it is: **PROVEN BROKEN** (a probe test), **BROKEN** (a static check, no model), or **LIKELY BROKEN / LIKELY WEAKENED** (only the model says so). A probe that also passes on the new code is shown as "not confirmed" instead of being hidden or overstated.
 
@@ -50,7 +57,7 @@ Every verdict says how sure it is: **PROVEN BROKEN** (a probe test), **BROKEN** 
 
 ### How we built it
 
-- **TypeScript on Node 22**, as npm workspaces: `core` (beliefs, extractor, judge, probe tests, model providers, git checkpoints, store), `cli` (the `bd` command, Claude Code hooks, dashboard server) and `dashboard` (React + Vite).
+- **TypeScript on Node 22**, as npm workspaces: `core` (beliefs, extractor, judge, probe tests, model providers, git checkpoints, store), `cli` (the `bd` command, Claude Code hooks, dashboard server), `dashboard` (the website, React + Vite) and `vscode` (the VS Code extension).
 - **Claude Code hooks** (`UserPromptSubmit`, `Stop`, `SessionStart`) capture beliefs from prompts, run the check when an agent finishes, and show a two-line summary at the start of the next session. Nothing is added to Claude's context.
 - **Checkpoints are git commits** under `refs/belief-diff/`, so "what you knew" is exact. Probe tests run in temporary **git worktrees** of the checkpoint and of the new code, with your `node_modules` linked in, so your working copy is never touched.
 - **A verification ladder, cheapest first:** anchor triage, a static check for location beliefs, a pattern scan for **leads** (a cache keyed without the user, a fixed limit moved to an environment variable, a dropped owner filter), then the LLM judge, then probe tests. Verdicts are cached per belief and commit pair.
