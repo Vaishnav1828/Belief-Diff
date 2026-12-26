@@ -1,6 +1,11 @@
 {
   "name": "belief-diff-monorepo",
   "private": true,
+  "description": "Belief Diff: know what changed in what you know. Tracks your beliefs about a codebase while AI agents work on it.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Vaishnav1828/Belief-Diff"
+  },
   "type": "module",
   "engines": {
     "node": ">=22.13"
@@ -13,6 +18,7 @@
     "build": "tsc -b && npm run build -w @belief-diff/dashboard",
     "typecheck": "tsc -b --pretty && npm run typecheck -w @belief-diff/dashboard",
     "test": "vitest run",
+    "demo": "npm run build --silent && tsx --disable-warning=ExperimentalWarning demo/offline.ts",
     "spike": "npm run start -w spike --",
     "spike:check": "npm run start -w spike -- --dry-run",
     "bd": "npm run build --silent && node --disable-warning=ExperimentalWarning packages/cli/dist/bd.js"
