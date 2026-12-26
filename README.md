@@ -147,8 +147,8 @@ benchmark on a larger hosted model yet.
 
 ### Gate 1: can a model tell a break from a harmless change?
 
-Before building the product, we tested the core idea on 20 hand-written pairs. The
-pass mark was 16 of 20.
+Before building the product, we tested the core idea on 20 hand-written cases: one
+break and one harmless twin for each of 10 beliefs. The pass mark was 16 of 20.
 
 <!-- gate1:start -->
 | Model | Judge (20 pairs) | False alarms on harmless twins | Extractor (10 prompts) |
