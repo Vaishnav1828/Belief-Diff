@@ -13,6 +13,7 @@
 </p>
 
 <p align="center">
+  <a href="https://youtu.be/4Pg3vKi2uTE">Demo video</a> ·
   <a href="https://vaishnav1828.github.io/Belief-Diff/">Live demo</a> ·
   <a href="#run-the-demo">Run the demo</a> ·
   <a href="#results">Results</a> ·
@@ -20,9 +21,7 @@
   <a href="docs/usage.md">Usage guide</a>
 </p>
 
-<!-- DEMO VIDEO: before submitting, add this line with the real link:
-**Demo video (under 3 minutes):** https://youtu.be/...
--->
+**Demo video:** [Belief Diff: know what changed in what you know](https://youtu.be/4Pg3vKi2uTE)
 
 You hand your codebase to AI coding agents and go to lunch. When you come back,
 you don't get a 2,000-line diff to skim. You get one card: **"3 of your 7
@@ -268,6 +267,7 @@ GenHacks asks for every library, API and AI tool to be listed.
   the benchmark above ran [Qwen2.5](https://ollama.com/library/qwen2.5) 7B Instruct
 - [Gemini API](https://ai.google.dev/) (Google): Gemini 3.8 Flash and Gemini 4
   Hydrogen as judge and extractor on the free tier
+- [Gemini](https://gemini.google.com/) (Google): generated the Belief Diff logo
 - [Claude API](https://platform.claude.com/) (Anthropic): Claude Opus 5.5
   (`claude-opus-5-5`) as an alternative judge and extractor
 

@@ -28,7 +28,7 @@ Giri Nikhil Vaishnav and Sujit Sai Y
 
 - Code: https://github.com/Vaishnav1828/Belief-Diff
 - Live demo: https://vaishnav1828.github.io/Belief-Diff/
-- Demo video: VIDEO_LINK (YouTube or Vimeo, 3 minutes or less, embedding on)
+- Demo video: https://youtu.be/4Pg3vKi2uTE
 - Try it with no model and no API key: clone the repo, then `npm ci` and `npm run demo`
 
 ---
@@ -98,5 +98,6 @@ Every verdict says how sure it is: **PROVEN BROKEN** (a probe test), **BROKEN** 
 - **Claude Code** (Anthropic): Belief Diff integrates with its hooks, and it was used as an AI coding assistant to build this project, including the code, tests, benchmark fixtures, README and this write-up.
 - **Ollama** with **Qwen2.5-Coder 7B** and **Qwen2.5 7B Instruct** (Alibaba Qwen team): the free local judge, extractor and probe writer, and the model for the benchmark run.
 - **Gemini API** (Google): Gemini 3.8 Flash and Gemini 4 Hydrogen on the free tier, for gate 1.
+- **Gemini** (Google): generated the Belief Diff logo.
 - **Claude API** (Anthropic): Claude Opus 5.5 as an optional judge and extractor.
 - Libraries: ollama-js, @google/genai, @anthropic-ai/sdk, Zod, jsdiff, React, Vite, Vitest, Express, tsx, Node's `node:sqlite`, Git, GitHub Actions.
