@@ -163,7 +163,8 @@ describe.skipIf(!existsSync(BD))("the extension on a repo with a broken belief",
     writeFileSync(join(repo, "src/orders.js"), BEFORE);
     recorded.answers.push("Pin as test");
     await recorded.commands.get("beliefDiff.probe")!(1);
-    await new Promise((r) => setTimeout(r, 50));
+    // The notification's button starts the pin on its own, so wait for the test file to open, then for the refresh.
+    await vi.waitFor(() => expect(recorded.opened.at(-1)).toMatch(/belief-1-.*\.test\.mjs$/), { timeout: 30_000, interval: 50 });
     await settle();
     expect(recorded.info.some((m) => m.includes("PASS #1 holds again"))).toBe(true);
     expect(recorded.opened.at(-1)).toMatch(/tests[\\/]beliefs[\\/]belief-1-.*\.test\.mjs$/);
